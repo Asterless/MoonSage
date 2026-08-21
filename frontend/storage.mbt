@@ -1,5 +1,7 @@
 ///|
 let sessions_storage_key : String = "moonsage.web.sessions.v1"
+
+///|
 let projects_storage_key : String = "moonsage.web.projects.v1"
 
 ///|
@@ -236,10 +238,7 @@ fn persist_theme(theme : String) -> Cmd {
 ///|
 fn persist_model(model : Model) -> Cmd {
   @cmd.custom_cmd(_ => {
-    storage_save(
-      projects_storage_key,
-      encode_projects(model.projects),
-    )
+    storage_save(projects_storage_key, encode_projects(model.projects))
   })
 }
 

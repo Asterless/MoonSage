@@ -24,13 +24,15 @@ fn test_model(
 ) -> Model {
   {
     draft: "",
-    projects: [{
-      id: "project-test",
-      name: "Test",
-      path: "/test",
-      sessions,
-      active_session: active,
-    }],
+    projects: [
+      {
+        id: "project-test",
+        name: "Test",
+        path: "/test",
+        sessions,
+        active_session: active,
+      },
+    ],
     active_project: 0,
     request,
     command_open: false,
@@ -49,7 +51,11 @@ fn test_model(
 test "project creation adds project to list" {
   let model = test_model([], 0, Idle)
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (next, _) = update(model, ProjectCreated("/home/user/code/mooncake"), emit)
+  let (next, _) = update(
+    model,
+    ProjectCreated("/home/user/code/mooncake"),
+    emit,
+  )
   assert_eq(next.projects.length(), 2)
   assert_eq(next.projects[1].name, "mooncake")
   assert_eq(next.active_project, 1)
@@ -59,7 +65,11 @@ test "project creation adds project to list" {
 test "project switching loads workspace" {
   let model = test_model([], 0, Idle)
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (next, _) = update(model, ProjectCreated("/home/user/code/mooncake"), emit)
+  let (next, _) = update(
+    model,
+    ProjectCreated("/home/user/code/mooncake"),
+    emit,
+  )
   let (switched, _) = update(next, ProjectSelected(0), emit)
   assert_eq(switched.active_project, 0)
 }
@@ -77,10 +87,7 @@ test "project deletion removes project" {
 
 ///|
 test "new session does nothing when no projects" {
-  let model = {
-    ..test_model([], 0, Idle),
-    projects: [],
-  }
+  let model = { ..test_model([], 0, Idle), projects: [] }
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let (next, _) = update(model, NewSession, emit)
   assert_eq(next.projects.length(), 0)
@@ -94,6 +101,7 @@ test "new session creates session in active project" {
   assert_eq(next.projects[0].sessions.length(), 1)
   assert_eq(next.projects[0].active_session, 0)
 }
+
 ///|
 test "theme values normalize and toggle" {
   assert_eq(normalize_theme(""), "light")
@@ -104,6 +112,7 @@ test "theme values normalize and toggle" {
 }
 
 ///|
+
 ///|
 test "viewport changes only flip layout at the compact boundary" {
   let desktop = test_model(
