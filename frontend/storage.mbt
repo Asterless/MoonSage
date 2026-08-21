@@ -1,7 +1,4 @@
 ///|
-let sessions_storage_key : String = "moonsage.web.sessions.v1"
-
-///|
 let projects_storage_key : String = "moonsage.web.projects.v1"
 
 ///|
@@ -19,15 +16,6 @@ fn normalize_theme(value : String) -> String {
     "dark"
   } else {
     "light"
-  }
-}
-
-///|
-fn opposite_theme(value : String) -> String {
-  if normalize_theme(value) == "dark" {
-    "light"
-  } else {
-    "dark"
   }
 }
 
@@ -167,42 +155,6 @@ fn decode_session(value : Json) -> Session? {
 }
 
 ///|
-fn encode_storage(
-  sessions : Array[Session],
-  active_session : Int,
-  next_id : Int,
-) -> String {
-  Json::object({
-    "version": Json::number(1.0),
-    "active_session": Json::number(active_session.to_double()),
-    "next_id": Json::number(next_id.to_double()),
-    "sessions": Json::array(sessions.map(encode_session)),
-  }).stringify()
-}
-
-///|
-fn decode_storage(source : String) -> (Array[Session], Int, Int)? {
-  if source.trim() == "" {
-    return None
-  }
-  guard json_fields(source) is Some(fields) else { return None }
-  guard fields.get("sessions") is Some(Array(items)) else { return None }
-  let sessions : Array[Session] = []
-  for item in items {
-    match decode_session(item) {
-      Some(session) => sessions.push(session)
-      None => ()
-    }
-  }
-  if sessions.is_empty() {
-    return None
-  }
-  let active = json_int_field(fields, "active_session", 0)
-  let next_id = json_int_field(fields, "next_id", sessions.length() + 1)
-  Some((sessions, active, next_id))
-}
-
-///|
 extern "js" fn storage_save(key : String, value : String) -> Unit =
   #| (key, value) => { try { localStorage.setItem(key, value); } catch { /* quota or privacy mode */ } }
 
@@ -224,15 +176,6 @@ extern "js" fn apply_document_theme(theme : String) -> Unit =
 ///|
 fn load_theme() -> String {
   normalize_theme(storage_load(theme_storage_key))
-}
-
-///|
-fn persist_theme(theme : String) -> Cmd {
-  let normalized = normalize_theme(theme)
-  @cmd.custom_cmd(_ => {
-    storage_save(theme_storage_key, normalized)
-    apply_document_theme(normalized)
-  })
 }
 
 ///|

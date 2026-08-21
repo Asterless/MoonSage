@@ -97,7 +97,6 @@ struct Model {
   command_open : Bool
   sidebar_open : Bool
   search_open : Bool
-  project_open : Bool
   theme : String
   compact : Bool
   workspace_overlay : Bool
@@ -134,10 +133,6 @@ enum Msg {
   NewSession
   SessionFilterChanged(String)
   ToggleWorkspace
-  ProjectCreate
-  ProjectCreated(String)
-  ProjectSelected(Int)
-  ProjectDelete(Int)
   WorkspacePick
   WorkspacePicked(String)
   WorkspaceSelect(String)
@@ -171,8 +166,6 @@ enum Msg {
   WorkspaceCommitReceived(String, String)
   WorkspaceFailed(String)
   ToggleSearch
-  ToggleProjectSection
-  WorkspacePullRequest
   DeleteSession(Int)
   ToggleBatch
   BatchConfigChanged(String, String)
@@ -225,7 +218,6 @@ fn initial_model() -> Model {
     command_open: false,
     sidebar_open: !compact,
     search_open: false,
-    project_open: true,
     theme,
     compact,
     workspace_overlay,
@@ -244,26 +236,6 @@ fn is_compact_width(width : Int) -> Bool {
 ///|
 fn is_workspace_overlay_width(width : Int) -> Bool {
   width <= 1040
-}
-
-///|
-fn with_viewport_width(model : Model, width : Int) -> Model {
-  let compact = is_compact_width(width)
-  let workspace_overlay = is_workspace_overlay_width(width)
-  if compact == model.compact && workspace_overlay == model.workspace_overlay {
-    model
-  } else {
-    {
-      ..model,
-      compact,
-      workspace_overlay,
-      sidebar_open: if compact == model.compact {
-        model.sidebar_open
-      } else {
-        !compact
-      },
-    }
-  }
 }
 
 ///|
@@ -312,6 +284,9 @@ fn append_session_message(
   message : Message,
 ) -> Model {
   let projects = Array::copy(model.projects)
+  if model.active_project >= projects.length() {
+    return model
+  }
   let sessions = Array::copy(projects[model.active_project].sessions)
   for index, session in sessions {
     if session.id == session_id {
@@ -331,6 +306,9 @@ fn append_session_message(
 
 ///|
 fn session_messages(model : Model, session_id : String) -> Array[Message] {
+  if model.active_project >= model.projects.length() {
+    return []
+  }
   for session in model.projects[model.active_project].sessions {
     if session.id == session_id {
       return session.messages
@@ -496,7 +474,16 @@ fn update_conversation(
             (next, persist_model(next))
           }
           None => {
-            let session_id = model.projects[model.active_project].sessions[model.projects[model.active_project].active_session].id
+            let session_id = if model.active_project < model.projects.length() {
+              let p = model.projects[model.active_project]
+              if p.active_session < p.sessions.length() {
+                p.sessions[p.active_session].id
+              } else {
+                "session-0"
+              }
+            } else {
+              "session-0"
+            }
             let with_message = set_active_messages(
               model,
               append_message(active_messages(model), { role: "user", text }),
@@ -505,7 +492,16 @@ fn update_conversation(
             let (next, request) = fresh_request(
               titled, session_id, text, "正在连接 Agent",
             )
-            let payload = next.projects[next.active_project].sessions[next.projects[next.active_project].active_session].messages
+            let payload = if next.active_project < next.projects.length() {
+              let p = next.projects[next.active_project]
+              if p.active_session < p.sessions.length() {
+                p.sessions[p.active_session].messages
+              } else {
+                []
+              }
+            } else {
+              []
+            }
             let ready = { ..next, draft: "", command_open: false }
             (
               ready,
@@ -747,38 +743,44 @@ fn update_conversation(
         _ => (model, @rabbita.none)
       }
     RunCommand(command) => update({ ..model, draft: command }, Submit, emit)
-    SelectSession(index) => {
-      let projects = Array::copy(model.projects)
-      let project = projects[model.active_project]
-      let selected_session_id = project.sessions[index].id
-      projects[model.active_project] = { ..project, active_session: index }
-      let next = {
-        ..model,
-        projects,
-        workspace: { ..model.workspace, session_id: selected_session_id },
-        command_open: false,
-        sidebar_open: if model.compact {
-          false
-        } else {
-          model.sidebar_open
-        },
-      }
-      let command = if model.compact {
-        @cmd.batch([
-          persist_model(next),
-          after_render_scroll(),
-          after_render_focus(".composer-input"),
-          persist_workspace_binding(next.workspace.id, selected_session_id),
-        ])
+    SelectSession(index) =>
+      if model.active_project >= model.projects.length() {
+        (model, @rabbita.none)
+      } else if index < 0 ||
+        index >= model.projects[model.active_project].sessions.length() {
+        (model, @rabbita.none)
       } else {
-        @cmd.batch([
-          persist_model(next),
-          after_render_scroll(),
-          persist_workspace_binding(next.workspace.id, selected_session_id),
-        ])
+        let projects = Array::copy(model.projects)
+        let project = projects[model.active_project]
+        let selected_session_id = project.sessions[index].id
+        projects[model.active_project] = { ..project, active_session: index }
+        let next = {
+          ..model,
+          projects,
+          workspace: { ..model.workspace, session_id: selected_session_id },
+          command_open: false,
+          sidebar_open: if model.compact {
+            false
+          } else {
+            model.sidebar_open
+          },
+        }
+        let command = if model.compact {
+          @cmd.batch([
+            persist_model(next),
+            after_render_scroll(),
+            after_render_focus(".composer-input"),
+            persist_workspace_binding(next.workspace.id, selected_session_id),
+          ])
+        } else {
+          @cmd.batch([
+            persist_model(next),
+            after_render_scroll(),
+            persist_workspace_binding(next.workspace.id, selected_session_id),
+          ])
+        }
+        (next, command)
       }
-      (next, command)
-    }
     ToggleSidebar => {
       let sidebar_open = !model.sidebar_open
       (
@@ -794,215 +796,7 @@ fn update_conversation(
     }
     SessionFilterChanged(value) =>
       ({ ..model, session_filter: value }, @rabbita.none)
-    ProjectCreate => update(model, WorkspacePick, emit)
-    WorkspacePicked(path) => {
-      let name = path
-        .split("/")
-        .last()
-        .unwrap_or("")
-        .to_owned()
-        .split("\\")
-        .last()
-        .unwrap_or("")
-        .to_owned()
-      let projects = Array::copy(model.projects)
-      let project_id = "project-" + model.next_id.to_string()
-      projects.push({
-        id: project_id,
-        name,
-        path,
-        sessions: [
-          {
-            id: "session-" + (model.next_id + 1).to_string(),
-            title: "新对话",
-            detail: "刚刚",
-            messages: [],
-          },
-        ],
-        active_session: 0,
-      })
-      let next = {
-        ..model,
-        projects,
-        active_project: projects.length() - 1,
-        next_id: model.next_id + 2,
-        workspace: {
-          ..model.workspace,
-          id: project_id,
-          name,
-          root: path,
-          open: true,
-        },
-      }
-      (next, @cmd.batch([persist_model(next), load_workspace_registry(emit)]))
-    }
-    ProjectSelected(index) =>
-      if index >= 0 && index < model.projects.length() {
-        let project = model.projects[index]
-        let next = {
-          ..model,
-          active_project: index,
-          workspace: {
-            ..model.workspace,
-            id: project.id,
-            name: project.name,
-            root: project.path,
-            open: true,
-          },
-        }
-        (next, @cmd.batch([persist_model(next), load_workspace_registry(emit)]))
-      } else {
-        (model, @rabbita.none)
-      }
-    ProjectDelete(index) =>
-      if index >= 0 && index < model.projects.length() {
-        let projects = Array::copy(model.projects)
-        let _ = projects.remove(index)
-        let active_project = if projects.is_empty() {
-          0
-        } else if model.active_project >= projects.length() {
-          projects.length() - 1
-        } else if model.active_project == index {
-          if index >= projects.length() {
-            0
-          } else {
-            index
-          }
-        } else if model.active_project > index {
-          model.active_project - 1
-        } else {
-          model.active_project
-        }
-        let next = {
-          ..model,
-          projects,
-          active_project,
-          workspace: if projects.is_empty() {
-            initial_workspace()
-          } else {
-            let project = projects[active_project]
-            {
-              ..model.workspace,
-              id: project.id,
-              name: project.name,
-              root: project.path,
-              open: true,
-            }
-          },
-        }
-        (next, persist_model(next))
-      } else {
-        (model, @rabbita.none)
-      }
-    ToggleTheme => {
-      let theme = opposite_theme(model.theme)
-      ({ ..model, theme, }, persist_theme(theme))
-    }
-    ViewportChanged(width) => {
-      let next = with_viewport_width(model, width)
-      let command = if model.sidebar_open && !next.sidebar_open {
-        after_render_focus(
-          if model.workspace.open && next.workspace_overlay {
-            ".workspace-panel .workspace-icon-button"
-          } else {
-            ".topbar > .icon-button"
-          },
-        )
-      } else if model.workspace.open &&
-        !model.workspace_overlay &&
-        next.workspace_overlay {
-        after_render_focus(".workspace-panel .workspace-icon-button")
-      } else {
-        @rabbita.none
-      }
-      (next, command)
-    }
-    NewSession =>
-      if model.projects.is_empty() {
-        (model, @rabbita.none)
-      } else {
-        let projects = Array::copy(model.projects)
-        let project = projects[model.active_project]
-        if project.active_session < project.sessions.length() &&
-          project.sessions[project.active_session].messages.is_empty() {
-          (model, @rabbita.none)
-        } else {
-          let sessions = Array::copy(project.sessions)
-          let session_id = "session-" + model.next_id.to_string()
-          sessions.push({
-            id: session_id,
-            title: "新对话",
-            detail: "刚刚",
-            messages: [],
-          })
-          projects[model.active_project] = {
-            ..project,
-            sessions,
-            active_session: sessions.length() - 1,
-          }
-          let next = {
-            ..model,
-            projects,
-            draft: "",
-            command_open: false,
-            next_id: model.next_id + 1,
-          }
-          (next, persist_model(next))
-        }
-      }
-    DeleteSession(index) =>
-      if model.projects.is_empty() {
-        (model, @rabbita.none)
-      } else {
-        let projects = Array::copy(model.projects)
-        let project = projects[model.active_project]
-        let sessions = Array::copy(project.sessions)
-        if index < sessions.length() {
-          let _ = sessions.remove(index)
-          if sessions.is_empty() {
-            let session_id = "session-" + model.next_id.to_string()
-            sessions.push({
-              id: session_id,
-              title: "新对话",
-              detail: "刚刚",
-              messages: [],
-            })
-            projects[model.active_project] = {
-              ..project,
-              sessions,
-              active_session: 0,
-            }
-            let next = { ..model, projects, next_id: model.next_id + 1 }
-            (next, persist_model(next))
-          } else {
-            let active_session = if index < project.active_session {
-              project.active_session - 1
-            } else if index == project.active_session {
-              if index >= sessions.length() {
-                sessions.length() - 1
-              } else {
-                index
-              }
-            } else {
-              project.active_session
-            }
-            projects[model.active_project] = {
-              ..project,
-              sessions,
-              active_session,
-            }
-            let next = { ..model, projects, }
-            (next, persist_model(next))
-          }
-        } else {
-          (model, @rabbita.none)
-        }
-      }
-    ToggleSearch =>
-      ({ ..model, search_open: !model.search_open }, @rabbita.none)
-    ToggleProjectSection =>
-      ({ ..model, project_open: !model.project_open }, @rabbita.none)
-    WorkspacePullRequest => (model, @rabbita.none)
+    WorkspacePicked(_) => (model, @rabbita.none) // handled by workspace_update
     _ => (model, @rabbita.none)
   }
 }
@@ -1012,6 +806,60 @@ fn update_conversation(
 ///|
 
 ///|
+
+///|
+
+///| Sync the projects list with the workspace model when a workspace is picked.
+
+///|
+/// Creates a new project entry with an initial session.
+fn sync_project_on_pick(
+  model : Model,
+  workspace : WorkspaceModel,
+  command : Cmd,
+) -> (Model, Cmd) {
+  if workspace.id == "" || workspace.name == "" {
+    (model, command)
+  } else {
+    let projects = Array::copy(model.projects)
+    projects.push({
+      id: workspace.id,
+      name: workspace.name,
+      path: workspace.root,
+      sessions: [
+        { id: "session-0", title: "新对话", detail: "刚刚", messages: [] },
+      ],
+      active_session: 0,
+    })
+    let next = { ..model, projects, active_project: projects.length() - 1 }
+    (next, @cmd.batch([command, persist_model(next)]))
+  }
+}
+
+///|
+
+///| Sync the projects list when a workspace is deleted.
+
+///|
+/// Removes the corresponding project entry.
+fn sync_project_on_delete(
+  model : Model,
+  workspace : WorkspaceModel,
+  command : Cmd,
+) -> (Model, Cmd) {
+  let projects = model.projects.filter(fn(p) { p.id != workspace.id })
+  let active_project = if projects.is_empty() {
+    0
+  } else if model.active_project >= projects.length() {
+    projects.length() - 1
+  } else {
+    model.active_project
+  }
+  let next = { ..model, projects, active_project }
+  (next, command)
+}
+
+///|
 fn update(model : Model, msg : Msg, emit : Emit[Msg]) -> (Model, Cmd) {
   match batch_update(model.batch, msg, emit) {
     Some((batch, command)) => ({ ..model, batch, }, command)
@@ -1019,7 +867,11 @@ fn update(model : Model, msg : Msg, emit : Emit[Msg]) -> (Model, Cmd) {
       match workspace_update(model.workspace, msg, emit) {
         Some((workspace, command)) => {
           let next = { ..model, workspace, }
-          (next, command)
+          match msg {
+            WorkspacePicked(_) => sync_project_on_pick(next, workspace, command)
+            WorkspaceDelete => sync_project_on_delete(next, workspace, command)
+            _ => (next, command)
+          }
         }
         None => update_conversation(model, msg, emit)
       }
@@ -1298,32 +1150,64 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
     }
   }
 
-  let ws_label = if model.active_project < model.projects.length() {
-    model.projects[model.active_project].name
-  } else {
-    ""
-  }
   let search_wrap_class = if model.search_open {
     "sidebar-search-wrap search-wrap-visible"
   } else {
     "sidebar-search-wrap search-wrap-hidden"
   }
-  let project_section_body_class = if model.project_open {
-    "project-section-body"
-  } else {
-    "project-section-body hidden"
-  }
-  let project_header_class = if model.project_open {
-    "project-section-header"
-  } else {
-    "project-section-header collapsed"
-  }
   aside(class="sidebar", attrs=sidebar_attrs, [
-    div(class="sidebar-head", [
-      div(class="brand", [
-        span(class="brand-wordmark", "MoonSage"),
-        span(class="brand-caption", "MOONBIT AGENT"),
+    div(class="sidebar-workspace", [
+      div(class="sidebar-workspace-header", [
+        span("工作区"),
+        button(
+          class="sidebar-workspace-add",
+          type_="button",
+          title="选择工作区目录",
+          attrs=@html.Attrs::build().aria_label("选择工作区目录"),
+          on_click=emit(WorkspacePick),
+          icon("plus"),
+        ),
       ]),
+      if model.workspace.entries.is_empty() {
+        div(class="sidebar-workspace-empty", [
+          span("尚未选择工作区"),
+          button(
+            class="sidebar-workspace-pick",
+            type_="button",
+            on_click=emit(WorkspacePick),
+            "选择目录",
+          ),
+        ])
+      } else {
+        nav(
+          class="sidebar-workspace-list",
+          attrs=@html.Attrs::build().aria_label("工作区列表"),
+          [
+            for entry in model.workspace.entries => {
+              let active = entry.id == model.workspace.id
+              button(
+                class=if active {
+                  "sidebar-workspace-item active"
+                } else {
+                  "sidebar-workspace-item"
+                },
+                type_="button",
+                on_click=emit(WorkspaceSelect(entry.id)),
+                [
+                  span(class="sidebar-workspace-item-name", entry.name),
+                  span(
+                    class="sidebar-workspace-item-meta",
+                    workspace_entry_label(entry),
+                  ),
+                ],
+              )
+            }
+          ],
+        )
+      },
+    ]),
+    div(class="sidebar-head", [
+      div(class="brand", [span(class="brand-wordmark", "MoonSage")]),
       button(
         class="search-toggle",
         type_="button",
@@ -1351,80 +1235,20 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
         span("新对话"),
       ])
     },
-    button(
-      class="pull-request-entry",
-      type_="button",
-      attrs=@html.Attrs::build().aria_label("拉取请求"),
-      on_click=emit(WorkspacePullRequest),
-      [icon("git-branch"), span("拉取请求")],
-    ),
-    button(
-      class="batch-entry",
-      type_="button",
-      attrs=@html.Attrs::build().aria_label("进入自动审计模式"),
-      on_click=emit(ToggleBatch),
-      [
-        icon("sparkles"),
-        span("自动审计"),
-        span(class="batch-entry-kicker", "批量审计"),
-      ],
-    ),
-    div(class="project-section", [
-      div(
-        class=project_header_class,
-        attrs=@html.Attrs::build().tabindex(0),
-        on_click=emit(ToggleProjectSection),
-        [icon("chevron-right"), span("项目")],
-      ),
-      div(class=project_section_body_class, [
-        if filter_empty {
-          nav(
-            class="session-list",
-            attrs=@html.Attrs::build().aria_label("会话列表"),
-            [div(class="sidebar-group-label", "无匹配会话")],
-          )
-        } else {
-          nav(
-            class="session-list",
-            attrs=@html.Attrs::build().aria_label("会话列表"),
-            session_rows,
-          )
-        },
-      ]),
-    ]),
+    if filter_empty {
+      nav(
+        class="session-list",
+        attrs=@html.Attrs::build().aria_label("会话列表"),
+        [div(class="sidebar-group-label", "无匹配会话")],
+      )
+    } else {
+      nav(
+        class="session-list",
+        attrs=@html.Attrs::build().aria_label("会话列表"),
+        session_rows,
+      )
+    },
     div(class="sidebar-footer", [
-      div(class="connection-status", [
-        span(class="online-dot", ""),
-        div(class="footer-copy", [span("Agent API"), span("同源连接")]),
-      ]),
-      button(
-        class=if ws_label == "" {
-          "workspace-indicator empty"
-        } else {
-          "workspace-indicator"
-        },
-        type_="button",
-        title=if ws_label != "" { ws_label } else { "选择工作区" },
-        attrs=@html.Attrs::build().aria_label(
-          if ws_label != "" {
-            ws_label
-          } else {
-            "选择工作区"
-          },
-        ),
-        on_click=emit(ToggleWorkspace),
-        [
-          icon("folder"),
-          span(
-            class="workspace-indicator-label",
-            if ws_label != "" {
-              ws_label
-            } else {
-              "未选择工作区"
-            },
-          ),
-        ],
-      ),
       div(class="sidebar-footer-theme", [
         button(
           class="theme-toggle",
@@ -1633,6 +1457,22 @@ fn app() -> Val[Html] {
                 on_click=emit(ToggleSidebar),
                 icon("menu"),
               ),
+              button(
+                class="workspace-toggle",
+                type_="button",
+                title="切换工作区",
+                attrs=@html.Attrs::build()
+                  .aria_label("切换工作区")
+                  .aria_pressed(
+                    if model.workspace.open {
+                      "true"
+                    } else {
+                      "false"
+                    },
+                  ),
+                on_click=emit(ToggleWorkspace),
+                icon("folder"),
+              ),
               div(class="conversation-heading", [
                 h1(active.title),
                 span(
@@ -1651,66 +1491,6 @@ fn app() -> Val[Html] {
                   span(class=request_dot_class(model.request), ""),
                   span(request_label(model.request)),
                 ],
-              ),
-              button(
-                class="batch-mode-toggle",
-                type_="button",
-                title="自动审计",
-                attrs=@html.Attrs::build().aria_label(
-                  "进入自动审计模式",
-                ),
-                on_click=emit(ToggleBatch),
-                [icon("sparkles"), span("自动审计")],
-              ),
-              button(
-                class="icon-button topbar-theme-toggle",
-                type_="button",
-                title=if model.theme == "dark" {
-                  "切换浅色主题"
-                } else {
-                  "切换暗色主题"
-                },
-                attrs=@html.Attrs::build()
-                  .aria_label(
-                    if model.theme == "dark" {
-                      "切换浅色主题"
-                    } else {
-                      "切换暗色主题"
-                    },
-                  )
-                  .aria_pressed(
-                    if model.theme == "dark" {
-                      "true"
-                    } else {
-                      "false"
-                    },
-                  ),
-                on_click=emit(ToggleTheme),
-                if model.theme == "dark" {
-                  icon("sun")
-                } else {
-                  icon("moon")
-                },
-              ),
-              button(
-                class=if model.workspace.open {
-                  "workspace-toggle active"
-                } else {
-                  "workspace-toggle"
-                },
-                type_="button",
-                title="切换工作区",
-                attrs=@html.Attrs::build()
-                  .aria_label("切换工作区")
-                  .aria_pressed(
-                    if model.workspace.open {
-                      "true"
-                    } else {
-                      "false"
-                    },
-                  ),
-                on_click=emit(ToggleWorkspace),
-                icon("panel-right"),
               ),
             ]),
             section(

@@ -73,10 +73,14 @@ fn load_workspace_registry(emit : Emit[Msg]) -> Cmd {
 }
 
 ///|
-fn select_workspace(emit : Emit[Msg], workspace_id : String) -> Cmd {
+fn select_workspace(
+  emit : Emit[Msg],
+  workspace_id : String,
+  kind : String,
+) -> Cmd {
   @cmd.batch([
     load_workspace_tree(emit, workspace_id),
-    load_workspace_status(emit, workspace_id),
+    load_workspace_status(emit, workspace_id, kind),
   ])
 }
 
@@ -150,7 +154,14 @@ fn pick_workspace(emit : Emit[Msg]) -> Cmd {
 }
 
 ///|
-fn load_workspace_status(emit : Emit[Msg], workspace_id : String) -> Cmd {
+fn load_workspace_status(
+  emit : Emit[Msg],
+  workspace_id : String,
+  kind : String,
+) -> Cmd {
+  if kind != "local" {
+    return @rabbita.none
+  }
   workspace_request(
     emit,
     "GET",

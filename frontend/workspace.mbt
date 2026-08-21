@@ -1180,7 +1180,12 @@ fn workspace_update(
           ),
         )
       } else if tab == "git" {
-        Some(({ ..next, loading: true }, load_workspace_status(emit, next.id)))
+        Some(
+          (
+            { ..next, loading: true },
+            load_workspace_status(emit, next.id, next.kind),
+          ),
+        )
       } else {
         Some(({ ..next, loading: false }, @rabbita.none))
       }
@@ -1227,7 +1232,7 @@ fn workspace_update(
           (
             next,
             @cmd.batch([
-              select_workspace(emit, next.id),
+              select_workspace(emit, next.id, next.kind),
               persist_workspace_binding(next.id, next.session_id),
             ]),
           ),
@@ -1257,7 +1262,7 @@ fn workspace_update(
               (
                 next,
                 @cmd.batch([
-                  select_workspace(emit, id),
+                  select_workspace(emit, id, next.kind),
                   persist_workspace_binding(id, next.session_id),
                 ]),
               ),
@@ -1358,7 +1363,7 @@ fn workspace_update(
               (
                 selected,
                 @cmd.batch([
-                  select_workspace(emit, entry.id),
+                  select_workspace(emit, entry.id, entry.kind),
                   persist_workspace_binding(entry.id, selected.session_id),
                 ]),
               ),
@@ -1410,7 +1415,7 @@ fn workspace_update(
                 next,
                 @cmd.batch([
                   load_workspace_registry(emit),
-                  select_workspace(emit, id),
+                  select_workspace(emit, id, next.kind),
                   persist_workspace_binding(id, workspace.session_id),
                 ]),
               ),
@@ -1579,7 +1584,7 @@ fn workspace_update(
                 (
                   selected,
                   @cmd.batch([
-                    select_workspace(emit, entry.id),
+                    select_workspace(emit, entry.id, entry.kind),
                     persist_workspace_binding(entry.id, selected.session_id),
                   ]),
                 ),
@@ -1593,13 +1598,15 @@ fn workspace_update(
               saved,
               @cmd.batch([
                 load_workspace_file(emit, workspace.id, path),
-                load_workspace_status(emit, workspace.id),
+                load_workspace_status(emit, workspace.id, workspace.kind),
               ]),
             ),
           )
         }
       } else {
-        Some((workspace, load_workspace_status(emit, workspace.id)))
+        Some(
+          (workspace, load_workspace_status(emit, workspace.id, workspace.kind)),
+        )
       }
     WorkspaceStatusReceived(workspace_id, source) =>
       if workspace_id != workspace.id {
@@ -1655,7 +1662,7 @@ fn workspace_update(
           { ..workspace, loading: true, error: "", notice: "" },
           @cmd.batch([
             load_workspace_tree(emit, workspace.id),
-            load_workspace_status(emit, workspace.id),
+            load_workspace_status(emit, workspace.id, workspace.kind),
             if workspace.tab == "diff" {
               load_workspace_diff(emit, workspace.id, workspace.diff_scope, "")
             } else {
