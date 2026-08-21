@@ -1077,6 +1077,26 @@ fn workspace_view(
         icon("panel-right-close"),
       ),
     ]),
+    div(class="workspace-summary", [
+      div(class="workspace-summary-item", [
+        small("类型"),
+        span(if workspace.kind == "worktree" { "Worktree" } else { "本地" }),
+      ]),
+      div(class="workspace-summary-item", [
+        small("分支"),
+        span(
+          if workspace.branch == "" {
+            "未检测"
+          } else {
+            workspace.branch
+          },
+        ),
+      ]),
+      div(class="workspace-summary-item", [
+        small("变更"),
+        span("\{workspace.changes.length()}"),
+      ]),
+    ]),
     workspace_registry_view(workspace, emit),
     div(class="workspace-toolbar-actions", [
       button(

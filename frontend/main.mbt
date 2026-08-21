@@ -89,6 +89,12 @@ enum RequestState {
 } derive(Eq)
 
 ///|
+enum MainView {
+  Chat
+  Scheduled
+} derive(Debug, Eq)
+
+///|
 struct Model {
   draft : String
   projects : Array[Project]
@@ -104,6 +110,9 @@ struct Model {
   batch : BatchModel
   next_id : Int
   session_filter : String
+  main_view : MainView
+  permission : String
+  permission_menu_open : Bool
 } derive(Eq)
 
 ///|
@@ -126,7 +135,9 @@ enum Msg {
   AgentStopped(Int)
   Retry
   RunCommand(String)
-  SelectSession(Int)
+  SelectSession(String)
+  SelectProject(Int)
+  SetMainView(MainView)
   ToggleSidebar
   ToggleTheme
   ViewportChanged(Int)
@@ -166,7 +177,9 @@ enum Msg {
   WorkspaceCommitReceived(String, String)
   WorkspaceFailed(String)
   ToggleSearch
-  DeleteSession(Int)
+  TogglePermissionMenu
+  PermissionChanged(String)
+  DeleteSession(String)
   ToggleBatch
   BatchConfigChanged(String, String)
   BatchStart
@@ -200,15 +213,17 @@ let commands : Array[(String, String)] = [
 
 ///|
 fn initial_model() -> Model {
-  let projects = match load_persisted_state() {
+  let loaded_projects = match load_persisted_state() {
     Some(projects) => projects
     None => []
   }
+  let projects = normalize_session_ids(loaded_projects)
   let active_project = 0
   let width = @dom.window().inner_width()
   let compact = is_compact_width(width)
   let workspace_overlay = is_workspace_overlay_width(width)
   let theme = load_theme()
+  let workspace = { ..initial_workspace(), open: !compact }
   apply_document_theme(theme)
   {
     draft: "",
@@ -221,10 +236,13 @@ fn initial_model() -> Model {
     theme,
     compact,
     workspace_overlay,
-    workspace: initial_workspace(),
+    workspace,
     batch: initial_batch(),
-    next_id: 2,
+    next_id: next_available_id(projects, 2),
     session_filter: "",
+    main_view: Chat,
+    permission: "controlled-write",
+    permission_menu_open: false,
   }
 }
 
@@ -239,6 +257,15 @@ fn is_workspace_overlay_width(width : Int) -> Bool {
 }
 
 ///|
+fn opposite_theme(theme : String) -> String {
+  if theme == "dark" {
+    "light"
+  } else {
+    "dark"
+  }
+}
+
+///|
 fn append_message(
   messages : Array[Message],
   message : Message,
@@ -249,15 +276,131 @@ fn append_message(
 }
 
 ///|
+fn project_session_index(project : Project) -> Int {
+  if project.sessions.is_empty() {
+    0
+  } else if project.active_session >= 0 &&
+    project.active_session < project.sessions.length() {
+    project.active_session
+  } else {
+    project.sessions.length() - 1
+  }
+}
+
+///|
+fn session_index_by_id(project : Project, session_id : String) -> Int? {
+  for index, session in project.sessions {
+    if session.id == session_id {
+      return Some(index)
+    }
+  }
+  None
+}
+
+///|
+fn project_session(project : Project) -> Session? {
+  if project.sessions.is_empty() {
+    None
+  } else {
+    Some(project.sessions[project_session_index(project)])
+  }
+}
+
+///|
+fn project_session_id(project : Project) -> String {
+  match project_session(project) {
+    Some(session) => session.id
+    None => ""
+  }
+}
+
+///|
+fn session_id_exists(projects : Array[Project], session_id : String) -> Bool {
+  for project in projects {
+    for session in project.sessions {
+      if session.id == session_id {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+fn next_available_id(projects : Array[Project], start : Int) -> Int {
+  let mut candidate = if start < 2 { 2 } else { start }
+  while session_id_exists(projects, "session-\{candidate}") {
+    candidate += 1
+  }
+  candidate
+}
+
+///|
+fn normalize_session_ids(projects : Array[Project]) -> Array[Project] {
+  let normalized = Array::copy(projects)
+  let seen : Array[String] = []
+  let mut candidate = 2
+  for project_index, project in normalized {
+    let sessions = Array::copy(project.sessions)
+    for session_index, session in sessions {
+      if seen.any(id => id == session.id) {
+        candidate = next_available_id(normalized, candidate)
+        let session_id = "session-\{candidate}"
+        sessions[session_index] = { ..session, id: session_id }
+        seen.push(session_id)
+        candidate += 1
+      } else {
+        seen.push(session.id)
+      }
+    }
+    normalized[project_index] = { ..project, sessions, }
+  }
+  normalized
+}
+
+///|
+fn project_with_session_id(project : Project, session_id : String) -> Project {
+  if session_id == "" {
+    project
+  } else {
+    for index, session in project.sessions {
+      if session.id == session_id {
+        return { ..project, active_session: index }
+      }
+    }
+    project
+  }
+}
+
+///|
+fn ensure_active_project(model : Model) -> Model {
+  if model.active_project < model.projects.length() {
+    model
+  } else if model.workspace.id == "" || model.workspace.name == "" {
+    model
+  } else {
+    let projects = Array::copy(model.projects)
+    projects.push({
+      id: model.workspace.id,
+      name: model.workspace.name,
+      path: model.workspace.root,
+      sessions: [],
+      active_session: 0,
+    })
+    { ..model, projects, active_project: projects.length() - 1 }
+  }
+}
+
+///|
 fn active_messages(model : Model) -> Array[Message] {
   if model.active_project >= model.projects.length() {
     return []
   }
   let project = model.projects[model.active_project]
-  if project.active_session >= project.sessions.length() {
+  if project.sessions.is_empty() {
     return []
   }
-  project.sessions[project.active_session].messages
+  project.sessions[project_session_index(project)].messages
 }
 
 ///|
@@ -267,12 +410,13 @@ fn set_active_messages(model : Model, messages : Array[Message]) -> Model {
   }
   let projects = Array::copy(model.projects)
   let project = projects[model.active_project]
-  if project.active_session >= project.sessions.length() {
+  if project.sessions.is_empty() {
     return model
   }
   let sessions = Array::copy(project.sessions)
-  let session = sessions[project.active_session]
-  sessions[project.active_session] = { ..session, messages, }
+  let active_session = project_session_index(project)
+  let session = sessions[active_session]
+  sessions[active_session] = { ..session, messages, }
   projects[model.active_project] = { ..project, sessions, }
   { ..model, projects, }
 }
@@ -284,34 +428,34 @@ fn append_session_message(
   message : Message,
 ) -> Model {
   let projects = Array::copy(model.projects)
-  if model.active_project >= projects.length() {
-    return model
-  }
-  let sessions = Array::copy(projects[model.active_project].sessions)
-  for index, session in sessions {
-    if session.id == session_id {
-      sessions[index] = {
-        ..session,
-        messages: append_message(session.messages, message),
+  for project_index, project in projects {
+    let sessions = Array::copy(project.sessions)
+    let mut found = false
+    for index, session in sessions {
+      if session.id == session_id {
+        sessions[index] = {
+          ..session,
+          messages: append_message(session.messages, message),
+        }
+        found = true
+        break
       }
+    }
+    if found {
+      projects[project_index] = { ..project, sessions, }
       break
     }
-  }
-  projects[model.active_project] = {
-    ..projects[model.active_project],
-    sessions,
   }
   { ..model, projects, }
 }
 
 ///|
 fn session_messages(model : Model, session_id : String) -> Array[Message] {
-  if model.active_project >= model.projects.length() {
-    return []
-  }
-  for session in model.projects[model.active_project].sessions {
-    if session.id == session_id {
-      return session.messages
+  for project in model.projects {
+    for session in project.sessions {
+      if session.id == session_id {
+        return session.messages
+      }
     }
   }
   []
@@ -335,18 +479,19 @@ fn with_title_for_first_prompt(model : Model, prompt : String) -> Model {
   }
   let projects = Array::copy(model.projects)
   let project = projects[model.active_project]
-  if project.active_session >= project.sessions.length() {
+  if project.sessions.is_empty() {
     return model
   }
   let sessions = Array::copy(project.sessions)
-  let session = sessions[project.active_session]
+  let active_session = project_session_index(project)
+  let session = sessions[active_session]
   if session.title == "新对话" && !prompt.trim().is_empty() {
     let title = if prompt.length() > 24 {
       prompt[:24].to_owned() + "…"
     } else {
       prompt
     }
-    sessions[project.active_session] = { ..session, title, detail: "刚刚" }
+    sessions[active_session] = { ..session, title, detail: "刚刚" }
     projects[model.active_project] = { ..project, sessions, }
     { ..model, projects, }
   } else {
@@ -475,14 +620,9 @@ fn update_conversation(
           }
           None => {
             let session_id = if model.active_project < model.projects.length() {
-              let p = model.projects[model.active_project]
-              if p.active_session < p.sessions.length() {
-                p.sessions[p.active_session].id
-              } else {
-                "session-0"
-              }
+              project_session_id(model.projects[model.active_project])
             } else {
-              "session-0"
+              ""
             }
             let with_message = set_active_messages(
               model,
@@ -492,16 +632,7 @@ fn update_conversation(
             let (next, request) = fresh_request(
               titled, session_id, text, "正在连接 Agent",
             )
-            let payload = if next.active_project < next.projects.length() {
-              let p = next.projects[next.active_project]
-              if p.active_session < p.sessions.length() {
-                p.sessions[p.active_session].messages
-              } else {
-                []
-              }
-            } else {
-              []
-            }
+            let payload = session_messages(next, session_id)
             let ready = { ..next, draft: "", command_open: false }
             (
               ready,
@@ -513,6 +644,7 @@ fn update_conversation(
                   payload,
                   next.workspace.id,
                   next.workspace.mode,
+                  next.permission,
                 ),
                 persist_model(ready),
               ]),
@@ -735,6 +867,7 @@ fn update_conversation(
                 session_messages(next, session_id),
                 next.workspace.id,
                 next.workspace.mode,
+                next.permission,
               ),
               persist_model(next),
             ]),
@@ -742,44 +875,242 @@ fn update_conversation(
         }
         _ => (model, @rabbita.none)
       }
-    RunCommand(command) => update({ ..model, draft: command }, Submit, emit)
-    SelectSession(index) =>
+    NewSession => {
+      let model = ensure_active_project(model)
       if model.active_project >= model.projects.length() {
-        (model, @rabbita.none)
-      } else if index < 0 ||
-        index >= model.projects[model.active_project].sessions.length() {
         (model, @rabbita.none)
       } else {
         let projects = Array::copy(model.projects)
         let project = projects[model.active_project]
-        let selected_session_id = project.sessions[index].id
-        projects[model.active_project] = { ..project, active_session: index }
+        let session_number = next_available_id(model.projects, model.next_id)
+        let session_id = "session-\{session_number}"
+        let sessions = Array::copy(project.sessions)
+        sessions.push({
+          id: session_id,
+          title: "新对话",
+          detail: "刚刚",
+          messages: [],
+        })
+        projects[model.active_project] = {
+          ..project,
+          sessions,
+          active_session: sessions.length() - 1,
+        }
         let next = {
           ..model,
           projects,
-          workspace: { ..model.workspace, session_id: selected_session_id },
+          next_id: session_number + 1,
+          main_view: Chat,
+          draft: "",
           command_open: false,
+          search_open: false,
+          session_filter: "",
+          permission_menu_open: false,
+          workspace: { ..model.workspace, session_id, },
           sidebar_open: if model.compact {
             false
           } else {
             model.sidebar_open
           },
         }
-        let command = if model.compact {
+        (
+          next,
           @cmd.batch([
             persist_model(next),
-            after_render_scroll(),
+            persist_workspace_binding(next.workspace.id, session_id),
             after_render_focus(".composer-input"),
-            persist_workspace_binding(next.workspace.id, selected_session_id),
-          ])
+          ]),
+        )
+      }
+    }
+    ToggleTheme => {
+      let theme = opposite_theme(model.theme)
+      apply_document_theme(theme)
+      let next = { ..model, theme, }
+      (next, @cmd.custom_cmd(_ => storage_save(theme_storage_key, theme)))
+    }
+    ViewportChanged(width) => {
+      let compact = is_compact_width(width)
+      let workspace_overlay = is_workspace_overlay_width(width)
+      let next = {
+        ..model,
+        compact,
+        workspace_overlay,
+        sidebar_open: if compact == model.compact {
+          model.sidebar_open
+        } else if compact {
+          false
         } else {
+          true
+        },
+      }
+      (next, @rabbita.none)
+    }
+    ToggleSearch =>
+      ({ ..model, search_open: !model.search_open }, @rabbita.none)
+    DeleteSession(session_id) =>
+      if model.active_project >= model.projects.length() {
+        (model, @rabbita.none)
+      } else {
+        let projects = Array::copy(model.projects)
+        let project = projects[model.active_project]
+        match session_index_by_id(project, session_id) {
+          None => (model, @rabbita.none)
+          Some(index) => {
+            let current_index = project_session_index(project)
+            let sessions : Array[Session] = []
+            for i, session in project.sessions {
+              if i != index {
+                sessions.push(session)
+              }
+            }
+            let active_session = if sessions.is_empty() {
+              0
+            } else if current_index == index {
+              if index >= sessions.length() {
+                sessions.length() - 1
+              } else {
+                index
+              }
+            } else if current_index > index {
+              current_index - 1
+            } else {
+              current_index
+            }
+            projects[model.active_project] = {
+              ..project,
+              sessions,
+              active_session,
+            }
+            let session_id = if sessions.is_empty() {
+              ""
+            } else {
+              sessions[active_session].id
+            }
+            let request = match model.request {
+              Sending(request) if request.session_id ==
+                project.sessions[index].id => {
+                abort_agent_request()
+                Idle
+              }
+              Failed(request, _) if request.session_id ==
+                project.sessions[index].id => Idle
+              state => state
+            }
+            let next = {
+              ..model,
+              projects,
+              request,
+              workspace: { ..model.workspace, session_id, },
+            }
+            (
+              next,
+              @cmd.batch([
+                persist_model(next),
+                persist_workspace_binding(next.workspace.id, session_id),
+              ]),
+            )
+          }
+        }
+      }
+    RunCommand(command) => update({ ..model, draft: command }, Submit, emit)
+    SelectProject(index) =>
+      if index < 0 || index >= model.projects.length() {
+        (model, @rabbita.none)
+      } else {
+        let project = model.projects[index]
+        let projects = Array::copy(model.projects)
+        projects[index] = project
+        let session_id = project_session_id(project)
+        let entry_kind = match
+          workspace_entry_for(model.workspace.entries, project.id) {
+          Some(entry) => entry.kind
+          None => "local"
+        }
+        let next = {
+          ..model,
+          projects,
+          active_project: index,
+          main_view: Chat,
+          workspace: {
+            ..model.workspace,
+            id: project.id,
+            name: project.name,
+            root: project.path,
+            session_id,
+          },
+          sidebar_open: if model.compact {
+            false
+          } else {
+            model.sidebar_open
+          },
+        }
+        (
+          next,
           @cmd.batch([
             persist_model(next),
+            persist_workspace_binding(next.workspace.id, session_id),
+            select_workspace(emit, project.id, entry_kind),
             after_render_scroll(),
-            persist_workspace_binding(next.workspace.id, selected_session_id),
-          ])
+          ]),
+        )
+      }
+    SetMainView(view) =>
+      ({ ..model, main_view: view, command_open: false }, @rabbita.none)
+    TogglePermissionMenu =>
+      (
+        { ..model, permission_menu_open: !model.permission_menu_open },
+        @rabbita.none,
+      )
+    PermissionChanged(permission) =>
+      if permission == "read-only" ||
+        permission == "controlled-write" ||
+        permission == "full-auto" {
+        ({ ..model, permission, permission_menu_open: false }, @rabbita.none)
+      } else {
+        (model, @rabbita.none)
+      }
+    SelectSession(session_id) =>
+      if model.active_project >= model.projects.length() {
+        (model, @rabbita.none)
+      } else {
+        let projects = Array::copy(model.projects)
+        let project = projects[model.active_project]
+        match session_index_by_id(project, session_id) {
+          None => (model, @rabbita.none)
+          Some(index) => {
+            projects[model.active_project] = {
+              ..project,
+              active_session: index,
+            }
+            let next = {
+              ..model,
+              projects,
+              workspace: { ..model.workspace, session_id, },
+              command_open: false,
+              sidebar_open: if model.compact {
+                false
+              } else {
+                model.sidebar_open
+              },
+            }
+            let command = if model.compact {
+              @cmd.batch([
+                persist_model(next),
+                after_render_scroll(),
+                after_render_focus(".composer-input"),
+                persist_workspace_binding(next.workspace.id, session_id),
+              ])
+            } else {
+              @cmd.batch([
+                persist_model(next),
+                after_render_scroll(),
+                persist_workspace_binding(next.workspace.id, session_id),
+              ])
+            }
+            (next, command)
+          }
         }
-        (next, command)
       }
     ToggleSidebar => {
       let sidebar_open = !model.sidebar_open
@@ -822,17 +1153,61 @@ fn sync_project_on_pick(
     (model, command)
   } else {
     let projects = Array::copy(model.projects)
-    projects.push({
-      id: workspace.id,
-      name: workspace.name,
-      path: workspace.root,
-      sessions: [
-        { id: "session-0", title: "新对话", detail: "刚刚", messages: [] },
-      ],
-      active_session: 0,
-    })
-    let next = { ..model, projects, active_project: projects.length() - 1 }
-    (next, @cmd.batch([command, persist_model(next)]))
+    let mut existing = -1
+    for index, project in projects {
+      if project.id == workspace.id {
+        existing = index
+      }
+    }
+    let active_project = if existing >= 0 {
+      existing
+    } else {
+      projects.push({
+        id: workspace.id,
+        name: workspace.name,
+        path: workspace.root,
+        sessions: [],
+        active_session: 0,
+      })
+      projects.length() - 1
+    }
+    let (stored_workspace_id, stored_session_id) = load_workspace_binding()
+    let project = project_with_session_id(
+      projects[active_project],
+      if stored_workspace_id == workspace.id {
+        stored_session_id
+      } else {
+        ""
+      },
+    )
+    let session_id = project_session_id(project)
+    projects[active_project] = project
+    let next = {
+      ..model,
+      projects,
+      active_project,
+      main_view: Chat,
+      workspace: {
+        ..model.workspace,
+        id: project.id,
+        name: project.name,
+        root: project.path,
+        session_id,
+        open: if model.compact {
+          false
+        } else {
+          true
+        },
+      },
+    }
+    (
+      next,
+      @cmd.batch([
+        command,
+        persist_model(next),
+        persist_workspace_binding(next.workspace.id, session_id),
+      ]),
+    )
   }
 }
 
@@ -855,8 +1230,25 @@ fn sync_project_on_delete(
   } else {
     model.active_project
   }
-  let next = { ..model, projects, active_project }
-  (next, command)
+  let session_id = if projects.is_empty() {
+    ""
+  } else {
+    project_session_id(projects[active_project])
+  }
+  let next = {
+    ..model,
+    projects,
+    active_project,
+    workspace: { ..model.workspace, session_id, },
+  }
+  (
+    next,
+    @cmd.batch([
+      command,
+      persist_model(next),
+      persist_workspace_binding(next.workspace.id, session_id),
+    ]),
+  )
 }
 
 ///|
@@ -867,10 +1259,14 @@ fn update(model : Model, msg : Msg, emit : Emit[Msg]) -> (Model, Cmd) {
       match workspace_update(model.workspace, msg, emit) {
         Some((workspace, command)) => {
           let next = { ..model, workspace, }
-          match msg {
-            WorkspacePicked(_) => sync_project_on_pick(next, workspace, command)
-            WorkspaceDelete => sync_project_on_delete(next, workspace, command)
-            _ => (next, command)
+          if msg is WorkspaceDelete {
+            sync_project_on_delete(next, workspace, command)
+          } else if workspace.id != model.workspace.id ||
+            msg is WorkspaceRegistryReceived(_) ||
+            msg is WorkspacePicked(_) {
+            sync_project_on_pick(next, workspace, command)
+          } else {
+            (next, command)
           }
         }
         None => update_conversation(model, msg, emit)
@@ -1029,7 +1425,7 @@ fn command_menu(draft : String, emit : Emit[Msg]) -> Html {
 fn group_sessions(
   sessions : Array[Session],
   filter : String,
-) -> Array[(String, Array[(Int, Session)])] {
+) -> Array[(String, Array[Session])] {
   // Apply filter first
   let filtered = if filter.trim() == "" {
     sessions
@@ -1044,33 +1440,28 @@ fn group_sessions(
   }
   // Group by position: newest sessions at the end of the array
   let len = filtered.length()
-  let groups : Array[(String, Array[(Int, Session)])] = []
+  let groups : Array[(String, Array[Session])] = []
   let today_start = if len >= 1 { len - 1 } else { 0 }
   let yesterday_start = if len >= 3 { len - 2 } else { 0 }
-  // Build indexed items
-  let items : Array[(Int, Session)] = []
-  for i, session in filtered {
-    items.push((i, session))
-  }
   // Split into groups
   if today_start < len {
-    let today_items : Array[(Int, Session)] = []
+    let today_items : Array[Session] = []
     for i = today_start; i < len; i = i + 1 {
-      today_items.push(items[i])
+      today_items.push(filtered[i])
     }
     groups.push(("今天", today_items))
   }
-  if yesterday_start > 0 && yesterday_start < today_start {
-    let yesterday_items : Array[(Int, Session)] = []
+  if yesterday_start < today_start {
+    let yesterday_items : Array[Session] = []
     for i = yesterday_start; i < today_start; i = i + 1 {
-      yesterday_items.push(items[i])
+      yesterday_items.push(filtered[i])
     }
     groups.push(("昨天", yesterday_items))
   }
   if 0 < yesterday_start {
-    let earlier_items : Array[(Int, Session)] = []
+    let earlier_items : Array[Session] = []
     for i = 0; i < yesterday_start; i = i + 1 {
-      earlier_items.push(items[i])
+      earlier_items.push(filtered[i])
     }
     groups.push(("更早", earlier_items))
   }
@@ -1102,7 +1493,7 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
     base_sidebar_attrs
   }
 
-  let sessions = if model.projects.is_empty() {
+  let sessions = if model.active_project >= model.projects.length() {
     []
   } else {
     model.projects[model.active_project].sessions
@@ -1111,13 +1502,13 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
   let filter_empty = model.session_filter != "" && groups.is_empty()
   let session_rows : Array[Html] = []
   for group in groups {
-    let label = group.0
     let items = group.1
-    session_rows.push(div(class="sidebar-group-label", label))
-    for item in items {
-      let index = item.0
-      let session = item.1
-      let active = index == model.projects[model.active_project].active_session
+    for session in items {
+      let active = if model.active_project >= model.projects.length() {
+        false
+      } else {
+        session.id == project_session_id(model.projects[model.active_project])
+      }
       let class = if active { "session active" } else { "session" }
       session_rows.push(
         div(class="session-row", [
@@ -1131,7 +1522,7 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
                 "false"
               },
             ),
-            on_click=emit(SelectSession(index)),
+            on_click=emit(SelectSession(session.id)),
             [
               span(class="session-title", session.title),
               span(class="session-detail", session.detail),
@@ -1142,10 +1533,23 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
             type_="button",
             title="删除会话",
             attrs=@html.Attrs::build().aria_label("删除会话"),
-            on_click=emit(DeleteSession(index)),
+            on_click=emit(DeleteSession(session.id)),
             [icon("x")],
           ),
         ]),
+      )
+    }
+  }
+  let other_project_rows : Array[Html] = []
+  for index, project in model.projects {
+    if index != model.active_project {
+      other_project_rows.push(
+        button(
+          class="project-item",
+          type_="button",
+          on_click=emit(SelectProject(index)),
+          [icon("folder"), span(class="project-item-name", project.name)],
+        ),
       )
     }
   }
@@ -1156,58 +1560,42 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
     "sidebar-search-wrap search-wrap-hidden"
   }
   aside(class="sidebar", attrs=sidebar_attrs, [
-    div(class="sidebar-workspace", [
-      div(class="sidebar-workspace-header", [
-        span("工作区"),
-        button(
-          class="sidebar-workspace-add",
-          type_="button",
-          title="选择工作区目录",
-          attrs=@html.Attrs::build().aria_label("选择工作区目录"),
-          on_click=emit(WorkspacePick),
-          icon("plus"),
-        ),
+    div(class="global-nav", [
+      div(class="global-nav-brand", [
+        span(class="brand-wordmark", "MoonSage"),
+        span(class="brand-caption", "工作台"),
       ]),
-      if model.workspace.entries.is_empty() {
-        div(class="sidebar-workspace-empty", [
-          span("尚未选择工作区"),
-          button(
-            class="sidebar-workspace-pick",
-            type_="button",
-            on_click=emit(WorkspacePick),
-            "选择目录",
-          ),
-        ])
-      } else {
-        nav(
-          class="sidebar-workspace-list",
-          attrs=@html.Attrs::build().aria_label("工作区列表"),
-          [
-            for entry in model.workspace.entries => {
-              let active = entry.id == model.workspace.id
-              button(
-                class=if active {
-                  "sidebar-workspace-item active"
-                } else {
-                  "sidebar-workspace-item"
-                },
-                type_="button",
-                on_click=emit(WorkspaceSelect(entry.id)),
-                [
-                  span(class="sidebar-workspace-item-name", entry.name),
-                  span(
-                    class="sidebar-workspace-item-meta",
-                    workspace_entry_label(entry),
-                  ),
-                ],
-              )
-            }
-          ],
-        )
-      },
+      button(
+        class="global-nav-item primary",
+        type_="button",
+        title="新对话",
+        attrs=@html.Attrs::build().aria_label("新对话"),
+        on_click=emit(NewSession),
+        [icon("square-plus"), span("新对话")],
+      ),
+      button(
+        class=if model.main_view is Scheduled {
+          "global-nav-item active"
+        } else {
+          "global-nav-item"
+        },
+        type_="button",
+        title="已安排",
+        attrs=@html.Attrs::build().aria_label("已安排"),
+        on_click=emit(SetMainView(Scheduled)),
+        [icon("square"), span("已安排")],
+      ),
+      button(
+        class="global-nav-item",
+        type_="button",
+        title="插件",
+        attrs=@html.Attrs::build().aria_label("插件"),
+        on_click=emit(ToggleBatch),
+        [icon("sparkles"), span("插件")],
+      ),
     ]),
     div(class="sidebar-head", [
-      div(class="brand", [span(class="brand-wordmark", "MoonSage")]),
+      div(class="brand", [span(class="brand-wordmark", "项目")]),
       button(
         class="search-toggle",
         type_="button",
@@ -1228,24 +1616,63 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
       ),
     ]),
     if model.projects.is_empty() {
-      div(class="sidebar-empty-state", "请先创建项目")
-    } else {
-      button(class="new-session", type_="button", on_click=emit(NewSession), [
-        icon("square-plus"),
-        span("新对话"),
+      div(class="project-list-empty", [
+        span("尚未选择项目"),
+        button(
+          class="sidebar-workspace-pick",
+          type_="button",
+          on_click=emit(WorkspacePick),
+          "选择目录",
+        ),
       ])
-    },
-    if filter_empty {
-      nav(
-        class="session-list",
-        attrs=@html.Attrs::build().aria_label("会话列表"),
-        [div(class="sidebar-group-label", "无匹配会话")],
-      )
     } else {
       nav(
-        class="session-list",
-        attrs=@html.Attrs::build().aria_label("会话列表"),
-        session_rows,
+        class="project-tree",
+        attrs=@html.Attrs::build().aria_label("项目与会话"),
+        [
+          div(
+            class="project-item active",
+            attrs=@html.Attrs::build().aria_current("page"),
+            [
+              icon("folder"),
+              button(
+                class="project-item-name",
+                type_="button",
+                on_click=emit(SelectProject(model.active_project)),
+                model.projects[model.active_project].name,
+              ),
+              span(class="project-item-actions", [
+                button(
+                  class="new-session-inline",
+                  type_="button",
+                  title="在此项目中新建对话",
+                  attrs=@html.Attrs::build().aria_label(
+                    "在此项目中新建对话",
+                  ),
+                  on_click=emit(NewSession),
+                  icon("square-plus"),
+                ),
+              ]),
+            ],
+          ),
+          if sessions.is_empty() {
+            button(
+              class="project-empty-session",
+              type_="button",
+              on_click=emit(NewSession),
+              "在此项目中新建对话",
+            )
+          } else if filter_empty {
+            div(class="project-empty-session", "无匹配会话")
+          } else {
+            div(
+              class="project-session-list",
+              attrs=@html.Attrs::build().aria_label("当前项目会话"),
+              session_rows,
+            )
+          },
+          div(class="other-project-list", other_project_rows),
+        ],
       )
     },
     div(class="sidebar-footer", [
@@ -1369,6 +1796,15 @@ fn request_label(request : RequestState) -> String {
 }
 
 ///|
+fn permission_label(permission : String) -> String {
+  match permission {
+    "read-only" => "只读"
+    "full-auto" => "完全访问"
+    _ => "受控写入"
+  }
+}
+
+///|
 fn request_dot_class(request : RequestState) -> String {
   match request {
     Idle => "topbar-dot"
@@ -1392,10 +1828,9 @@ fn app() -> Val[Html] {
     }
     let active = if model.active_project < model.projects.length() {
       let p = model.projects[model.active_project]
-      if p.active_session < p.sessions.length() {
-        p.sessions[p.active_session]
-      } else {
-        p.sessions[0]
+      match project_session(p) {
+        Some(session) => session
+        None => { id: "", title: "MoonSage", detail: "就绪", messages: [] }
       }
     } else {
       { id: "", title: "MoonSage", detail: "就绪", messages: [] }
@@ -1473,6 +1908,14 @@ fn app() -> Val[Html] {
                 on_click=emit(ToggleWorkspace),
                 icon("folder"),
               ),
+              button(
+                class="topbar-location",
+                type_="button",
+                title="打开位置",
+                attrs=@html.Attrs::build().aria_label("打开位置"),
+                on_click=emit(WorkspacePick),
+                [icon("folder-open"), span("打开位置")],
+              ),
               div(class="conversation-heading", [
                 h1(active.title),
                 span(
@@ -1498,7 +1941,13 @@ fn app() -> Val[Html] {
               attrs=@html.Attrs::build().aria_label("对话内容"),
               [
                 div(class="message-column", [
-                  if content.length() == 0 {
+                  if model.main_view is Scheduled {
+                    div(class="scheduled-empty", [
+                      div(class="empty-mark", [icon("square")]),
+                      h1("已安排"),
+                      p("当前还没有已安排的任务。"),
+                    ])
+                  } else if content.length() == 0 {
                     div(class="empty-state", [
                       div(class="empty-mark", [icon("file-code-2")]),
                       h1("开始新的对话"),
@@ -1508,7 +1957,9 @@ fn app() -> Val[Html] {
                     div(content)
                   },
                   if active.messages.length() == 2 &&
-                    model.projects[model.active_project].active_session == 0 {
+                    model.active_project < model.projects.length() &&
+                    project_session_index(model.projects[model.active_project]) ==
+                    0 {
                     prompt_suggestions(emit)
                   } else {
                     div(class="prompt-placeholder", "")
@@ -1560,6 +2011,70 @@ fn app() -> Val[Html] {
                     on_input=emit.map(value => DraftChanged(value)),
                     "",
                   ),
+                  div(class="composer-permission-wrap", [
+                    button(
+                      class="composer-permission",
+                      type_="button",
+                      title="选择 Agent 权限",
+                      attrs=@html.Attrs::build().aria_label(
+                        "选择 Agent 权限",
+                      ),
+                      on_click=emit(TogglePermissionMenu),
+                      [
+                        span(class="permission-dot", ""),
+                        span(permission_label(model.permission)),
+                        icon("chevron-down"),
+                      ],
+                    ),
+                    if model.permission_menu_open {
+                      div(class="permission-menu", [
+                        button(
+                          class=if model.permission == "read-only" {
+                            "permission-option active"
+                          } else {
+                            "permission-option"
+                          },
+                          type_="button",
+                          on_click=emit(PermissionChanged("read-only")),
+                          [
+                            span("只读"),
+                            span(
+                              class="permission-option-meta",
+                              "仅查看文件",
+                            ),
+                          ],
+                        ),
+                        button(
+                          class=if model.permission == "controlled-write" {
+                            "permission-option active"
+                          } else {
+                            "permission-option"
+                          },
+                          type_="button",
+                          on_click=emit(PermissionChanged("controlled-write")),
+                          [
+                            span("受控写入"),
+                            span(class="permission-option-meta", "需要确认"),
+                          ],
+                        ),
+                        button(
+                          class=if model.permission == "full-auto" {
+                            "permission-option active"
+                          } else {
+                            "permission-option"
+                          },
+                          type_="button",
+                          on_click=emit(PermissionChanged("full-auto")),
+                          [
+                            span("完全访问"),
+                            span(class="permission-option-meta", "自动执行"),
+                          ],
+                        ),
+                      ])
+                    } else {
+                      div(class="permission-menu-placeholder", "")
+                    },
+                  ]),
                   button(
                     class="send-button",
                     type_="submit",

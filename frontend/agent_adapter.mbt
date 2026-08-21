@@ -4,6 +4,7 @@ fn agent_request_body(
   messages : Array[Message],
   workspace_id : String,
   workspace_mode : String,
+  permission : String,
 ) -> Json {
   let fields : Map[String, Json] = {
     "session_id": Json::string(session_id),
@@ -29,7 +30,11 @@ fn agent_request_body(
     // explicit non-interactive policy while avoiding a hard-coded full-auto
     // permission for every workspace.
     fields["permission"] = Json::string(
-      if workspace_mode == "managed" {
+      if permission == "read-only" ||
+        permission == "controlled-write" ||
+        permission == "full-auto" {
+        permission
+      } else if workspace_mode == "managed" {
         "full-auto"
       } else {
         "controlled-write"
@@ -281,9 +286,10 @@ fn request_agent(
   messages : Array[Message],
   workspace_id : String,
   workspace_mode : String,
+  permission : String,
 ) -> Cmd {
   let body = agent_request_body(
-    session_id, messages, workspace_id, workspace_mode,
+    session_id, messages, workspace_id, workspace_mode, permission,
   ).stringify()
   @cmd.custom_cmd(scheduler => {
     stream_agent_request(
