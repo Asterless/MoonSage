@@ -24,17 +24,20 @@ fn test_model(
 ) -> Model {
   {
     draft: "",
-    projects: [{
-      id: "project-test",
-      name: "Test",
-      path: "/test",
-      sessions,
-      active_session: active,
-    }],
+    projects: [
+      {
+        id: "project-test",
+        name: "Test",
+        path: "/test",
+        sessions,
+        active_session: active,
+      },
+    ],
     active_project: 0,
     request,
     command_open: false,
     sidebar_open: true,
+    search_open: false,
     theme: "light",
     compact: false,
     workspace_overlay: false,
@@ -42,48 +45,146 @@ fn test_model(
     batch: initial_batch(),
     next_id: 100,
     session_filter: "",
+    permission: "controlled-write",
+    permission_menu_open: false,
+    panel_open: true,
+    right_tab: "session",
+    changes_open: false,
+    git_section_open: true,
+    projects_section_open: true,
+    projects_collapsed: false,
+    open_menu: "",
+    rename_target: "",
+    rename_draft: "",
+    confirm_target: "",
   }
 }
 
 ///|
-test "project creation adds project to list" {
-  let model = test_model([], 0, Idle)
+test "project switching selects a real project" {
+  let model = {
+    ..test_model([], 0, Idle),
+    projects: [
+      { id: "one", name: "One", path: "/one", sessions: [], active_session: 0 },
+      { id: "two", name: "Two", path: "/two", sessions: [], active_session: 0 },
+    ],
+  }
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (next, _) = update(model, ProjectCreated("/home/user/code/mooncake"), emit)
-  assert_eq(next.projects.length(), 2)
-  assert_eq(next.projects[1].name, "mooncake")
+  let (next, _) = update(model, SelectProject(1), emit)
   assert_eq(next.active_project, 1)
 }
 
 ///|
-test "project switching loads workspace" {
-  let model = test_model([], 0, Idle)
+test "clicking the active project toggles collapse" {
+  let model = {
+    ..test_model([], 0, Idle),
+    projects: [
+      { id: "one", name: "One", path: "/one", sessions: [], active_session: 0 },
+      { id: "two", name: "Two", path: "/two", sessions: [], active_session: 0 },
+    ],
+  }
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (next, _) = update(model, ProjectCreated("/home/user/code/mooncake"), emit)
-  let (switched, _) = update(next, ProjectSelected(0), emit)
-  assert_eq(switched.active_project, 0)
+  let (collapsed, _) = update(model, SelectProject(0), emit)
+  assert_eq(collapsed.active_project, 0)
+  assert_eq(collapsed.projects_collapsed, true)
+  let (expanded, _) = update(collapsed, SelectProject(0), emit)
+  assert_eq(expanded.projects_collapsed, false)
 }
 
 ///|
-test "project deletion removes project" {
-  let model = test_model([], 0, Idle)
+test "project switching restores the target project's active session" {
+  let model = {
+    ..test_model([], 0, Idle),
+    projects: [
+      {
+        id: "one",
+        name: "One",
+        path: "/one",
+        sessions: [
+          { id: "one-a", title: "A", detail: "", messages: [] },
+          { id: "one-b", title: "B", detail: "", messages: [] },
+        ],
+        active_session: 1,
+      },
+      {
+        id: "two",
+        name: "Two",
+        path: "/two",
+        sessions: [{ id: "two-a", title: "C", detail: "", messages: [] }],
+        active_session: 0,
+      },
+    ],
+  }
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (next, _) = update(model, ProjectCreated("/home/user/code/proj1"), emit)
-  let (next, _) = update(next, ProjectCreated("/home/user/code/proj2"), emit)
-  assert_eq(next.projects.length(), 3)
-  let (deleted, _) = update(next, ProjectDelete(1), emit)
-  assert_eq(deleted.projects.length(), 2)
+  let (on_two, _) = update(model, SelectProject(1), emit)
+  assert_eq(on_two.active_project, 1)
+  assert_eq(
+    on_two.projects[1].sessions[on_two.projects[1].active_session].id,
+    "two-a",
+  )
+  assert_eq(on_two.workspace.id, "two")
+  assert_eq(on_two.workspace.session_id, "two-a")
+  let (back_one, _) = update(on_two, SelectProject(0), emit)
+  assert_eq(back_one.active_project, 0)
+  assert_eq(
+    back_one.projects[0].sessions[back_one.projects[0].active_session].id,
+    "one-b",
+  )
+  assert_eq(back_one.workspace.id, "one")
+  assert_eq(back_one.workspace.session_id, "one-b")
+}
+
+///|
+test "new and deleted sessions stay within the active project" {
+  let sessions = [{ id: "one", title: "One", detail: "", messages: [] }]
+  let model = {
+    ..test_model(sessions, 0, Idle),
+    projects: [
+      { id: "one", name: "One", path: "/one", sessions, active_session: 0 },
+      {
+        id: "two",
+        name: "Two",
+        path: "/two",
+        sessions: [{ id: "two", title: "Two", detail: "", messages: [] }],
+        active_session: 0,
+      },
+    ],
+  }
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (created, _) = update(model, NewSession, emit)
+  assert_eq(created.projects[0].sessions.length(), 2)
+  assert_eq(created.projects[1].sessions.length(), 1)
+  let (deleted, _) = delete_session(created, "one")
+  assert_eq(deleted.projects[0].sessions.length(), 1)
+  assert_eq(deleted.projects[1].sessions.length(), 1)
 }
 
 ///|
 test "new session does nothing when no projects" {
-  let model = {
-    ..test_model([], 0, Idle),
-    projects: [],
-  }
+  let model = { ..test_model([], 0, Idle), projects: [] }
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let (next, _) = update(model, NewSession, emit)
   assert_eq(next.projects.length(), 0)
+}
+
+///|
+test "new session creates the current workspace project before appending" {
+  let model = {
+    ..test_model([], 0, Idle),
+    projects: [],
+    workspace: {
+      ..initial_workspace(),
+      id: "workspace-qbot",
+      name: "qbot",
+      root: "/projects/qbot",
+    },
+  }
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (next, _) = update(model, NewSession, emit)
+  assert_eq(next.projects.length(), 1)
+  assert_eq(next.projects[0].id, "workspace-qbot")
+  assert_eq(next.projects[0].sessions.length(), 1)
+  assert_eq(next.workspace.session_id, next.projects[0].sessions[0].id)
 }
 
 ///|
@@ -94,6 +195,186 @@ test "new session creates session in active project" {
   assert_eq(next.projects[0].sessions.length(), 1)
   assert_eq(next.projects[0].active_session, 0)
 }
+
+///|
+test "new session skips every persisted session id" {
+  let model = {
+    ..test_model(
+      [
+        { id: "session-2", title: "Old", detail: "", messages: [] },
+        { id: "session-3", title: "Other", detail: "", messages: [] },
+      ],
+      0,
+      Idle,
+    ),
+    next_id: 2,
+  }
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (next, _) = update(model, NewSession, emit)
+  assert_eq(next.projects[0].sessions.length(), 3)
+  assert_eq(next.projects[0].sessions[2].id, "session-4")
+  assert_eq(next.projects[0].sessions[0].title, "Old")
+}
+
+///|
+test "new session jumps to an existing empty 新对话 instead of duplicating" {
+  let sessions = [
+    { id: "session-1", title: "新对话", detail: "", messages: [] },
+    { id: "session-2", title: "Old", detail: "", messages: [] },
+  ]
+  let model = test_model(sessions, 1, Idle)
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (next, _) = update(model, NewSession, emit)
+  assert_eq(next.projects[0].sessions.length(), 2)
+  assert_eq(next.projects[0].active_session, 0)
+  assert_eq(next.workspace.session_id, "session-1")
+}
+
+///|
+test "workspace sync creates a project without creating a conversation" {
+  let model = { ..test_model([], 0, Idle), projects: [] }
+  let workspace = {
+    ..initial_workspace(),
+    id: "workspace-new",
+    name: "New",
+    root: "/new",
+  }
+  let (next, _) = sync_project_on_pick(model, workspace, @rabbita.none)
+  assert_eq(next.projects.length(), 1)
+  assert_true(next.projects[0].sessions.is_empty())
+  assert_eq(next.workspace.session_id, "")
+}
+
+///|
+test "duplicate persisted session ids are repaired without losing conversations" {
+  let projects : Array[Project] = [
+    {
+      id: "one",
+      name: "One",
+      path: "/one",
+      sessions: [
+        { id: "session-2", title: "First", detail: "", messages: [] },
+        { id: "session-2", title: "Second", detail: "", messages: [] },
+      ],
+      active_session: 1,
+    },
+  ]
+  let normalized = normalize_session_ids(projects)
+  assert_eq(normalized[0].sessions.length(), 2)
+  assert_eq(normalized[0].sessions[0].id, "session-2")
+  assert_eq(normalized[0].sessions[1].id, "session-3")
+  assert_eq(normalized[0].sessions[0].title, "First")
+  assert_eq(normalized[0].sessions[1].title, "Second")
+}
+
+///|
+test "filtered session actions use the original session id" {
+  let sessions = [
+    { id: "a", title: "Alpha", detail: "", messages: [] },
+    { id: "b", title: "Needle", detail: "", messages: [] },
+    { id: "c", title: "Charlie", detail: "", messages: [] },
+  ]
+  let filtered = filtered_sessions(sessions, "needle")
+  assert_eq(filtered.length(), 1)
+  assert_eq(filtered[0].id, "b")
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let model = test_model(sessions, 0, Idle)
+  let (selected, _) = update(model, SelectSession(filtered[0].id), emit)
+  assert_eq(project_session_id(selected.projects[0]), "b")
+  let (deleted, _) = delete_session(model, filtered[0].id)
+  assert_eq(deleted.projects[0].sessions.length(), 2)
+  assert_eq(deleted.projects[0].sessions[0].id, "a")
+  assert_eq(deleted.projects[0].sessions[1].id, "c")
+}
+
+///|
+test "session list is flattened newest-first without dropping" {
+  let sessions = [
+    { id: "a", title: "A", detail: "", messages: [] },
+    { id: "b", title: "B", detail: "", messages: [] },
+    { id: "c", title: "C", detail: "", messages: [] },
+  ]
+  let one = filtered_sessions([sessions[0]], "")
+  assert_eq(one.map(session => session.id), ["a"])
+  let two = filtered_sessions([sessions[0], sessions[1]], "")
+  assert_eq(two.map(session => session.id), ["b", "a"])
+  let three = filtered_sessions(sessions, "")
+  assert_eq(three.map(session => session.id), ["c", "b", "a"])
+}
+
+///|
+test "deleting an inactive session preserves the logical active session" {
+  let sessions = [
+    { id: "a", title: "A", detail: "", messages: [] },
+    { id: "b", title: "B", detail: "", messages: [] },
+    { id: "c", title: "C", detail: "", messages: [] },
+  ]
+  let (before, _) = delete_session(test_model(sessions, 1, Idle), "a")
+  assert_eq(project_session_id(before.projects[0]), "b")
+  assert_eq(before.projects[0].active_session, 0)
+  let (after, _) = delete_session(test_model(sessions, 1, Idle), "c")
+  assert_eq(project_session_id(after.projects[0]), "b")
+  assert_eq(after.projects[0].active_session, 1)
+}
+
+///|
+test "deleting the active session selects its nearest remaining neighbor" {
+  let sessions = [
+    { id: "a", title: "A", detail: "", messages: [] },
+    { id: "b", title: "B", detail: "", messages: [] },
+    { id: "c", title: "C", detail: "", messages: [] },
+  ]
+  let (middle, _) = delete_session(test_model(sessions, 1, Idle), "b")
+  assert_eq(project_session_id(middle.projects[0]), "c")
+  assert_eq(middle.workspace.session_id, "c")
+  let (last, _) = delete_session(test_model(sessions, 2, Idle), "c")
+  assert_eq(project_session_id(last.projects[0]), "b")
+  assert_eq(last.workspace.session_id, "b")
+  let (empty, _) = delete_session(test_model([sessions[0]], 0, Idle), "a")
+  assert_true(empty.projects[0].sessions.is_empty())
+  assert_eq(empty.workspace.session_id, "")
+}
+
+///|
+test "new session is appended once and clears the active search" {
+  let sessions = [{ id: "old", title: "Old", detail: "", messages: [] }]
+  let model = {
+    ..test_model(sessions, 0, Idle),
+    search_open: true,
+    session_filter: "does-not-match",
+  }
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (next, _) = update(model, NewSession, emit)
+  assert_eq(next.projects[0].sessions.length(), 2)
+  assert_eq(next.projects[0].sessions[0].id, "old")
+  assert_eq(next.projects[0].active_session, 1)
+  assert_eq(next.workspace.session_id, next.projects[0].sessions[1].id)
+  assert_false(next.search_open)
+  assert_eq(next.session_filter, "")
+}
+
+///|
+test "deleting the request session clears its agent state" {
+  let sessions = [
+    { id: "origin", title: "Origin", detail: "", messages: [] },
+    { id: "other", title: "Other", detail: "", messages: [] },
+  ]
+  let sending = test_model(
+    sessions,
+    1,
+    Sending(test_request(7, "origin", "hi")),
+  )
+  let (after_sending, _) = delete_session(sending, "origin")
+  assert_true(after_sending.request is Idle)
+  let failed = test_model(
+    sessions,
+    1,
+    Failed(test_request(8, "origin", "hi"), "failed"),
+  )
+  let (after_failed, _) = delete_session(failed, "origin")
+  assert_true(after_failed.request is Idle)
+}
+
 ///|
 test "theme values normalize and toggle" {
   assert_eq(normalize_theme(""), "light")
@@ -104,6 +385,11 @@ test "theme values normalize and toggle" {
 }
 
 ///|
+fn with_viewport_width(model : Model, width : Int) -> Model {
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  update(model, ViewportChanged(width), emit).0
+}
+
 ///|
 test "viewport changes only flip layout at the compact boundary" {
   let desktop = test_model(
@@ -130,28 +416,23 @@ test "viewport changes only flip layout at the compact boundary" {
 }
 
 ///|
-test "workspace files group by top-level directory and filter by full path" {
-  let groups = workspace_file_groups(
-    ["README.md", "src/main.mbt", "src/lib/util.mbt", "tests/main.mbt"],
-    "",
+test "permission selection updates state" {
+  let model = test_model(
+    [{ id: "s", title: "S", detail: "", messages: [] }],
+    0,
+    Idle,
   )
-  assert_eq(groups.length(), 3)
-  assert_eq(groups[0].label, "根目录")
-  assert_eq(groups[0].files[0].relative_path, "README.md")
-  assert_eq(groups[1].label, "src")
-  assert_eq(groups[1].files[1].relative_path, "lib/util.mbt")
-  let filtered = workspace_file_groups(
-    ["README.md", "src/main.mbt", "src/lib/util.mbt", "tests/main.mbt"],
-    "util",
-  )
-  assert_eq(filtered.length(), 1)
-  assert_eq(filtered[0].label, "src")
-  assert_eq(filtered[0].files[0].path, "src/lib/util.mbt")
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (menu, _) = update(model, TogglePermissionMenu, emit)
+  assert_true(menu.permission_menu_open)
+  let (read_only, _) = update(menu, PermissionChanged("read-only"), emit)
+  assert_eq(read_only.permission, "read-only")
+  assert_false(read_only.permission_menu_open)
 }
 
 ///|
 #warnings("-alert_unstable")
-test "semantic views expose navigation and workspace states" {
+test "session view exposes navigation state" {
   let model = test_model(
     [{ id: "s", title: "S", detail: "", messages: [] }],
     0,
@@ -162,31 +443,9 @@ test "semantic views expose navigation and workspace states" {
     Val::constant(session_view(model, emit))
   })
   assert_true(session_html.contains("<aside"))
-  assert_true(session_html.contains("aria-label=\"会话列表\""))
+  assert_true(session_html.contains("aria-label=\"当前项目会话\""))
   assert_true(session_html.contains("aria-current=\"page\""))
-  assert_true(session_html.contains("aria-pressed=\"false\""))
-  let workspace = {
-    ..initial_workspace(),
-    open: true,
-    files: ["README.md", "src/main.mbt"],
-    selected_path: "src/main.mbt",
-  }
-  let workspace_html = @rabbita.render_to_string(fn() {
-    Val::constant(workspace_view(workspace, false, emit))
-  })
-  assert_true(workspace_html.contains("role=\"tab\""))
-  assert_true(workspace_html.contains("aria-selected=\"true\""))
-  assert_true(workspace_html.contains("aria-expanded=\"true\""))
-  assert_true(workspace_html.contains("aria-current=\"location\""))
-  assert_true(workspace_html.contains("根目录"))
-  assert_true(workspace_html.contains("src"))
-  assert_true(workspace_html.contains("Local · ready"))
-  assert_false(workspace_html.contains("{workspace.status}"))
-  let modal_html = @rabbita.render_to_string(fn() {
-    Val::constant(workspace_view(workspace, true, emit))
-  })
-  assert_true(modal_html.contains("role=\"dialog\""))
-  assert_true(modal_html.contains("aria-modal=\"true\""))
+  assert_true(session_html.contains("搜索会话"))
 }
 
 ///|
@@ -352,6 +611,7 @@ test "agent workspace requests carry session and execution mode" {
       [{ role: "user", text: "inspect" }],
       "workspace-12345678",
       "local",
+      "read-only",
     )
     is Object(fields) else {
     fail("expected request object")
@@ -359,7 +619,7 @@ test "agent workspace requests carry session and execution mode" {
   assert_true(fields.get("session_id") is Some(String("session-7")))
   assert_true(fields.get("workspace_id") is Some(String("workspace-12345678")))
   assert_true(fields.get("workspace_mode") is Some(String("local")))
-  assert_true(fields.get("permission") is Some(String("controlled-write")))
+  assert_true(fields.get("permission") is Some(String("read-only")))
 }
 
 ///|
@@ -387,29 +647,9 @@ test "Agent responses accept legacy browser aliases" {
 }
 
 ///|
-test "storage encode and decode roundtrip" {
-  let sessions = [
-    {
-      id: "welcome",
-      title: "欢迎",
-      detail: "",
-      messages: [{ role: "user", text: "你好" }],
-    },
-  ]
-  let encoded = encode_storage(sessions, 0, 5)
-  guard decode_storage(encoded) is Some((decoded, active, next_id)) else {
-    fail("expected decode")
-  }
-  assert_eq(decoded, sessions)
-  assert_eq(active, 0)
-  assert_eq(next_id, 5)
-  assert_true(decode_storage("not json") is None)
-}
-
-///|
 test "session title comes from the first user prompt" {
   let model : Model = test_model(
-    [{ id: "session-1", title: "新会话", detail: "", messages: [] }],
+    [{ id: "session-1", title: "新对话", detail: "", messages: [] }],
     0,
     Idle,
   )
@@ -543,7 +783,7 @@ test "Markdown renders tables, thematic breaks, and break types" {
 }
 
 ///|
-test "workspace decodes files and git status" {
+test "workspace decodes registry, pick, and git status" {
   assert_eq(
     decode_workspace_registry(
       "{\"workspaces\":[{\"id\":\"workspace-1\",\"name\":\"demo\"}]}",
@@ -567,21 +807,7 @@ test "workspace decodes files and git status" {
     Some(("workspace-2", "local")),
   )
   assert_true(workspace_pick_cancelled("{\"cancelled\":true}"))
-  assert_eq(
-    decode_workspace_tree(
-      "{\"root\":\"demo\",\"files\":[\"main.mbt\",\"src/lib.mbt\"]}",
-    ),
-    Some(("demo", ["main.mbt", "src/lib.mbt"])),
-  )
-  assert_eq(
-    decode_workspace_file("{\"content\":\"a\",\"line_endings\":\"crlf\"}"),
-    Some(("a", "crlf")),
-  )
-  let workspace = {
-    ..initial_workspace(),
-    revision: "old-workspace-revision",
-    file_revision: "file-revision",
-  }
+  let workspace = { ..initial_workspace(), revision: "old-workspace-revision" }
   guard apply_workspace_status(
       workspace, "{\"branch\":\"codex/workspace\",\"revision\":\"workspace-revision\",\"changes\":[{\"path\":\"main.mbt\",\"index\":\"M\",\"worktree\":\" \",\"staged\":true,\"unstaged\":false,\"untracked\":false}]}",
     )
@@ -590,20 +816,18 @@ test "workspace decodes files and git status" {
   }
   assert_eq(updated.branch, "codex/workspace")
   assert_eq(updated.revision, "workspace-revision")
-  assert_eq(updated.file_revision, "file-revision")
   assert_eq(updated.changes.length(), 1)
   assert_true(updated.changes[0].staged)
 }
 
 ///|
-test "workspace accepts an empty registry and keeps file revisions separate" {
+test "workspace accepts an empty registry" {
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let existing = {
     ..initial_workspace(),
     id: "workspace-old",
     name: "Old",
     revision: "workspace-revision",
-    selected_path: "main.mbt",
   }
   guard workspace_update(
       existing,
@@ -616,71 +840,6 @@ test "workspace accepts an empty registry and keeps file revisions separate" {
   assert_eq(cleared.id, "")
   assert_true(cleared.entries.is_empty())
   assert_eq(cleared.error, "")
-  let selected = {
-    ..existing,
-    id: "workspace-current",
-    content: "old",
-    saved_content: "old",
-  }
-  guard workspace_update(
-      selected,
-      WorkspaceFileReceived(
-        "workspace-current", "main.mbt", "{\"content\":\"new\",\"line_endings\":\"lf\",\"revision\":\"file-revision\"}",
-      ),
-      emit,
-    )
-    is Some((loaded, _)) else {
-    fail("expected file update")
-  }
-  assert_eq(loaded.revision, "workspace-revision")
-  assert_eq(loaded.file_revision, "file-revision")
-}
-
-///|
-test "workspace protects unsaved editor state from stale saves" {
-  let workspace = {
-    ..initial_workspace(),
-    id: "workspace-1",
-    selected_path: "main.mbt",
-    content: "newer",
-    saved_content: "old",
-    loading: true,
-  }
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  guard workspace_update(
-      workspace,
-      WorkspaceFileSaved("workspace-1", "main.mbt", "older request"),
-      emit,
-    )
-    is Some((updated, _)) else {
-    fail("expected workspace update")
-  }
-  assert_eq(updated.content, "newer")
-  assert_eq(updated.saved_content, "old")
-  assert_true(workspace_changed(updated))
-}
-
-///|
-test "workspace ignores file responses from a different workspace" {
-  let workspace = {
-    ..initial_workspace(),
-    id: "workspace-new",
-    selected_path: "README.md",
-    content: "new workspace",
-    saved_content: "new workspace",
-  }
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  guard workspace_update(
-      workspace,
-      WorkspaceFileReceived(
-        "workspace-old", "README.md", "{\"content\":\"old workspace\",\"line_endings\":\"lf\"}",
-      ),
-      emit,
-    )
-    is Some((updated, _)) else {
-    fail("expected workspace update")
-  }
-  assert_true(updated == workspace)
 }
 
 ///|

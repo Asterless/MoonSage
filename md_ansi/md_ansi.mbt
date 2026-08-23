@@ -171,7 +171,7 @@ fn ansi_link_dest(
   c : @cmark_renderer.Context,
   link : @cmark.InlineLink,
 ) -> String? {
-  guard c.state is Some(AnsiState({ defs }))
+  guard c.state is Some(AnsiState({ defs })) else { return None }
   match link.reference_definition(defs) {
     Some(@cmark.LinkDef(nd)) =>
       match nd.v.dest {

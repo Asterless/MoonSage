@@ -72,7 +72,7 @@ fn cli_args() -> Array[String] {
 ///|
 #cfg(not(platform="windows"))
 fn cli_args() -> Array[String] {
-  @sys.get_cli_args()
+  @env.args()
 }
 
 ///|

@@ -167,7 +167,36 @@ async function removeRegisteredWorkspace(id) {
 
 async function pickWorkspaceDirectory() {
   if (process.platform === "win32") {
-    const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){ $d.SelectedPath }";
+    // Give the native picker the window that initiated the request as its
+    // owner. Without an owner, FolderBrowserDialog can open behind the
+    // browser/desktop window because the server process itself is hidden.
+    const script = String.raw`$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+public sealed class MoonSageDialogOwner : IWin32Window {
+  private readonly IntPtr handle;
+  public MoonSageDialogOwner(IntPtr handle) { this.handle = handle; }
+  public IntPtr Handle { get { return handle; } }
+}
+public static class MoonSageWindowApi {
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]
+  public static extern bool SetForegroundWindow(IntPtr handle);
+}
+'@
+$ownerHandle=[MoonSageWindowApi]::GetForegroundWindow()
+$d=New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description='Choose a MoonSage workspace'
+$d.ShowNewFolderButton=$true
+$owner=$null
+if($ownerHandle -ne [IntPtr]::Zero){ $owner=New-Object -TypeName MoonSageDialogOwner -ArgumentList $ownerHandle }
+$result=if($null -ne $owner){ $d.ShowDialog($owner) } else { $d.ShowDialog() }
+if($ownerHandle -ne [IntPtr]::Zero){ [MoonSageWindowApi]::SetForegroundWindow($ownerHandle) | Out-Null }
+if($result -eq [System.Windows.Forms.DialogResult]::OK){ $d.SelectedPath }`;
     const result = await execFileAsync("powershell", ["-NoProfile", "-STA", "-NonInteractive", "-Command", script], {
       timeout: 120_000,
       windowsHide: true,

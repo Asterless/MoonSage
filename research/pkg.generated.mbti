@@ -31,4 +31,3 @@ pub async fn run_research_agent(@ai.ChatClient, Array[@types.ModuleSummary], Str
 // Type aliases
 
 // Traits
-

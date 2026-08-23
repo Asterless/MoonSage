@@ -402,6 +402,7 @@ pub async fn start_batch(
   ) else {
     fail("batch is already running: \{id}")
   }
+  defer release_batch_lock(data_root, id)
   let record = create_batch(
     data_root,
     id,
@@ -409,19 +410,8 @@ pub async fn start_batch(
     snapshot,
     on_event~,
     secrets~,
-  ) catch {
-    error => {
-      release_batch_lock(data_root, id)
-      raise error
-    }
-  }
-  let result = run_batch_once(data_root, record, execute, on_event~, secrets~) catch {
-    error => {
-      release_batch_lock(data_root, id)
-      raise error
-    }
-  }
-  release_batch_lock(data_root, id)
+  )
+  let result = run_batch_once(data_root, record, execute, on_event~, secrets~)
   result
 }
 

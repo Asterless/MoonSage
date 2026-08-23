@@ -1,6 +1,5 @@
 import {
   "moonsage/types",
-  "moonsage/search",
   "moonsage/ai",
   "moonsage/project",
   "moonsage/research",

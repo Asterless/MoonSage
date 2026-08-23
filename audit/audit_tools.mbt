@@ -36,6 +36,7 @@ fn submit_audit_status_tool() -> @tools.Tool {
       ),
     },
     execute: async fn(arguments) {
+      @async.sleep(0)
       let document = @json.parse(arguments) catch {
         _ =>
           return @tools.error_json(

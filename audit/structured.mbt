@@ -58,6 +58,7 @@ async fn never_skip_package(
   _repo : String,
   _revision : String,
 ) -> Bool {
+  @async.sleep(0)
   false
 }
 
