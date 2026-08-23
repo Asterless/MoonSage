@@ -20,7 +20,7 @@ jobs:
       - name: Setup MoonBit
         uses: chawyehsu/setup-moonup@v1
         with:
-          moonbit-version: 0.10.5+5e7afb0c0
+          moonbit-version: 0.10.9+6e6c44045
 
       - name: Install dependencies
         run: moon update
