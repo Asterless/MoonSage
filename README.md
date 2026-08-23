@@ -2,7 +2,6 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Asterless/MoonSage/ci.yml?branch=main&label=CI&logo=github)](https://github.com/Asterless/MoonSage/actions)
 [![License](https://img.shields.io/github/license/Asterless/MoonSage?logo=apache)](https://github.com/Asterless/MoonSage/blob/main/LICENSE)
-[![GitHub Release](https://img.shields.io/github/v/release/Asterless/MoonSage?logo=github)](https://github.com/Asterless/MoonSage/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/Asterless/MoonSage?logo=github)](https://github.com/Asterless/MoonSage/stargazers)
 [![MoonBit](https://img.shields.io/badge/MoonBit-0.10.9-8A2BE2)](https://www.moonbitlang.com)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/Asterless/MoonSage/pulls)
