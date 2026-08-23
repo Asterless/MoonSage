@@ -539,13 +539,8 @@ async fn path_tree_has_link_or_special(
 ///|
 async fn file_sample_has_nul(path : String) -> Bool {
   let file = @fs.open(path, mode=@fs.Mode::ReadOnly)
-  let sample = file.read_some(max_len=8192) catch {
-    error => {
-      file.close()
-      raise error
-    }
-  }
-  file.close()
+  defer file.close()
+  let sample = file.read_some(max_len=8192)
   match sample {
     Some(bytes) => {
       for byte in bytes {
@@ -1243,7 +1238,8 @@ pub async fn publish_changes(
     "\n\n" +
     publish_marker(owner, repo, branch, idempotency)
   let body_dir = @fs.tmpdir(prefix="moonsage-pr-body-")
-  let result = try {
+  defer (@fs.rmdir(body_dir, recursive=true) catch { _ => () })
+  let result = {
     let body_file = body_dir + "/body.md"
     @fs.write_file(
       body_file,
@@ -1285,16 +1281,6 @@ pub async fn publish_changes(
       }
       verify_ready_pr(url, owner, repo, head_owner, branch, base_branch)
     }
-  } catch {
-    e => {
-      @fs.rmdir(body_dir, recursive=true) catch {
-        _ => ()
-      }
-      raise e
-    }
-  }
-  @fs.rmdir(body_dir, recursive=true) catch {
-    _ => ()
   }
   Some(result)
 }

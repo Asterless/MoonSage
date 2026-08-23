@@ -604,13 +604,9 @@ async fn run_mode1_worker(
     fail("batch is already running: \{batch_id}")
   }
   let secrets = batch_secret_values()
-  let settled = settle_pending_worker_control(
-    data_root, saved, stream_json, secrets,
-  ) catch {
-    error => {
-      @batch.release_batch_lock(data_root, batch_id)
-      raise error
-    }
+  let settled = {
+    errdefer @batch.release_batch_lock(data_root, batch_id)
+    settle_pending_worker_control(data_root, saved, stream_json, secrets)
   }
   match settled {
     Some(record) => {
@@ -671,6 +667,7 @@ async fn run_mode1_worker(
               )
             },
             should_skip=async fn(owner, repo, revision) {
+              @async.sleep(0)
               if item.force_run || revision == "" {
                 false
               } else {

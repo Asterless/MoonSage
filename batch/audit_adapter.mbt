@@ -149,6 +149,7 @@ pub async fn run_mode1_audit_item(
     _repo,
     _revision,
   ) {
+    @async.sleep(0)
     false
   },
 ) -> BatchAuditResult {

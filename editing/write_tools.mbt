@@ -83,31 +83,20 @@ fn is_syncheck_source(rel : String) -> Bool {
 // 对修改后的单文件内容做语法校验：写入临时文件后运行 `moonc syncheck`。
 async fn syncheck_content(content : String, rel : String) -> String {
   let tmp = @fs.tmpdir(prefix="moonsage-syncheck-")
-  try {
-    let file = tmp + "/" + @util.basename(rel)
-    let _ = @fs.write_file(
-      file,
-      content,
-      create_mode=@fs.CreateMode::CreateOrTruncate,
-    )
-    let (exit, _, err) = @process.collect_output(
-      "moonc",
-      ["syncheck", file],
-      no_console_window=true,
-    )
-    guard exit == 0 else {
-      fail("\{rel} 修改后无法通过语法检查:\n\{err.text()}")
-    }
-  } catch {
-    e => {
-      @fs.rmdir(tmp, recursive=true) catch {
-        _ => ()
-      }
-      raise e
-    }
-  }
-  @fs.rmdir(tmp, recursive=true) catch {
-    _ => ()
+  defer (@fs.rmdir(tmp, recursive=true) catch { _ => () })
+  let file = tmp + "/" + @util.basename(rel)
+  let _ = @fs.write_file(
+    file,
+    content,
+    create_mode=@fs.CreateMode::CreateOrTruncate,
+  )
+  let (exit, _, err) = @process.collect_output(
+    "moonc",
+    ["syncheck", file],
+    no_console_window=true,
+  )
+  guard exit == 0 else {
+    fail("\{rel} 修改后无法通过语法检查:\n\{err.text()}")
   }
   content
 }

@@ -1,5 +1,8 @@
 import {
   "moonsage/types",
-  "moonsage/mooncakes",
   "moonbitlang/core/json",
 }
+
+import {
+  "moonsage/mooncakes",
+} for "test"

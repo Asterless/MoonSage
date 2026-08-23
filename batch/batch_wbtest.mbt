@@ -349,7 +349,10 @@ async test "prepare must finish before an item can be submitted" {
     data_root,
     record.id,
     item.key,
-    async fn(_request) { fail("submit must not run before prepare") },
+    async fn(_request) {
+      @async.sleep(0)
+      fail("submit must not run before prepare")
+    },
     approved=true,
   )
   assert_true(refused.unwrap().items[0].status is VerifiedPendingPublish)
@@ -360,6 +363,7 @@ async test "prepare must finish before an item can be submitted" {
     record.id,
     item.key,
     async fn(request) {
+      @async.sleep(0)
       {
         prepared: true,
         prepared_branch: request.branch,
@@ -386,6 +390,7 @@ async test "prepare must finish before an item can be submitted" {
     record.id,
     item.key,
     async fn(_request) {
+      @async.sleep(0)
       fail("already prepared items must not be prepared again")
     },
     approved=true,
@@ -397,6 +402,7 @@ async test "prepare must finish before an item can be submitted" {
     record.id,
     item.key,
     async fn(request) {
+      @async.sleep(0)
       assert_eq(request.prepare_only, false)
       {
         prepared: false,
@@ -449,6 +455,7 @@ async test "paused batch never enters the publish phase" {
     "batch-paused",
     item.key,
     async fn(_request) {
+      @async.sleep(0)
       calls += 1
       {
         prepared: false,
