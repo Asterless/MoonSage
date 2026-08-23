@@ -73,3 +73,12 @@
 - [ ] **21. 右侧栏「上下文文件」语义**
   - 位置: `frontend/main.mbt` `session_info_pane`
   - 内容: 原型显示 agent 实际读取/修改/新增的上下文文件（read/modified/added），当前以工作区 git 变更列表代替。需要后端追踪会话上下文文件并下发。
+- [ ] **22. 顶栏 workspace owner/repo 前缀**
+  - 位置: `frontend/main.mbt` 顶栏 `.workspace`（约 2688-2697）
+  - 内容: 原型显示 `moonsage / mooncake`（owner / repo）两段式；当前仅渲染 `workspace.name`（repo）。需要后端从 git remote 提供 owner，或 `WorkspaceModel` 增加 `owner` / `remote_url` 字段（与 #20 的 remote_url 相关）。
+- [ ] **23. 会话信息模型名动态化**
+  - 位置: `frontend/main.mbt` `session_info_pane`（约 2357）
+  - 内容: 模型名当前硬编码为 `"deepseek-v4-pro"`，需后端下发当前模型名（与服务端 `MOONSAGE_MODEL` 决定的值一致）。
+- [ ] **24. 变更面板「暂存全部」按钮**
+  - 位置: `frontend/main.mbt` `changes_panel_view` 的 `.changes-add`（约 2545）
+  - 内容: 「暂存全部」需要后端 git stage-all 端点（新增，不在 #19 的 fetch/merge/push 内）；当前按钮已禁用（移除了误接的 `ToggleChanges`）。

@@ -1736,12 +1736,12 @@ fn git_section_view(model : Model, emit : Emit[Msg]) -> Html {
     div(class="section-body", [
       div(class="git-list", [
         button(class="git-row", type_="button", title="查看 Pull Requests", [
-          icon("git-branch"),
+          icon("git-pull-request"),
           span(class="git-label", "Pull Requests"),
           span(class="git-count", "0"),
         ]),
         button(class="git-row", type_="button", title="查看 Issues", [
-          icon("circle-alert"),
+          icon("circle-dot"),
           span(class="git-label", "Issues"),
           span(class="git-count", "0"),
         ]),
@@ -2080,7 +2080,7 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
       input(
         class="sidebar-search",
         value=model.session_filter,
-        placeholder="搜索会话...",
+        placeholder="搜索会话…",
         attrs=@html.Attrs::build().aria_label("搜索会话"),
         on_input=emit.map(value => SessionFilterChanged(value)),
       ),
@@ -2546,7 +2546,7 @@ fn changes_panel_view(model : Model, emit : Emit[Msg]) -> Html {
         class="changes-add",
         type_="button",
         title="暂存全部",
-        on_click=emit(ToggleChanges),
+        disabled=true,
         "+",
       ),
     ]),
