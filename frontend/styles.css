@@ -870,10 +870,6 @@ button:disabled { cursor: default; }
 .permission-option:hover, .permission-option.active { color: var(--text); background: var(--surface-active); }
 .permission-option-meta { color: var(--text-faint); font-size: 9px; }
 .permission-menu-placeholder { display: none; }
-.scheduled-empty { min-height: 430px; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--text-muted); text-align: center; }
-.scheduled-empty h1, .scheduled-empty p { margin: 0; }
-.scheduled-empty h1 { color: var(--text); font-size: 24px; }
-.scheduled-empty p { font-size: 14px; }
 .workspace-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; padding: 1px 0; border-bottom: 1px solid var(--border); background: var(--border); }
 .workspace-summary-item { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; background: var(--surface); }
 .workspace-summary-item small { color: var(--text-faint); font-size: 9px; font-weight: 750; }
@@ -1211,3 +1207,41 @@ button:disabled { cursor: default; }
 .project-sessions .project-session-list { padding-left: 0; }
 .project-sessions .project-empty-session { margin-left: 0; }
 .projects-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 10px; }
+
+/* ---- 原型对齐：侧栏品牌头（MoonSage 工作台 + 搜索） ---- */
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 6px; }
+.brand { display: flex; align-items: baseline; gap: 7px; }
+.brand .wordmark { font-size: 16px; font-weight: 750; letter-spacing: -0.01em; }
+.brand .wordmark .accent { color: var(--brand); }
+.brand .caption { font-size: 11px; color: var(--text-faint); }
+
+/* ---- 原型对齐：消息列 ---- */
+.message { display: block; max-width: 780px; margin: 0 0 26px; }
+.message.user { width: fit-content; max-width: min(700px, 90%); margin-left: auto; display: block; }
+.message-content { min-width: 0; }
+.message-text { margin: 0; color: var(--text-soft); line-height: 1.75; font-size: 14px; }
+.message.user .message-text { padding: 0; border: 0; border-radius: 0; color: var(--text); background: transparent; font-weight: 500; }
+
+/* ---- 原型对齐：输入区 ---- */
+.composer { width: min(860px, calc(100% - 32px)); min-height: 0; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 8px; border: 1px solid var(--border-strong); border-radius: 26px; background: var(--surface-raised); box-shadow: var(--shadow-sm); }
+.composer:focus-within { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand), var(--shadow-sm); }
+.composer textarea { min-width: 0; min-height: 40px; max-height: 160px; width: 100%; flex: none; height: auto; resize: none; overflow-y: auto; border: 0; outline: 0; padding: 8px 10px 4px; color: var(--text); background: transparent; line-height: 1.5; font-size: 14px; font-family: inherit; field-sizing: content; }
+.composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 2px 2px; }
+.composer-left { display: flex; align-items: center; gap: 2px; }
+.composer-tool { width: 32px; height: 32px; border-radius: 50%; }
+.send-button { width: 34px; height: 34px; border-radius: 50%; }
+.send-button .icon, .composer-tool .icon { width: 16px; height: 16px; }
+
+/* 权限胶囊（composer 内） */
+.permission-wrap { position: relative; flex: 0 0 auto; }
+.permission { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); background: transparent; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.permission:hover { background: var(--surface-active); color: var(--text); }
+.permission .icon { width: 12px; height: 12px; }
+.perm-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--success); }
+.permission-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 10; width: 260px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); box-shadow: var(--shadow-panel); }
+.perm-option { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.perm-option:hover { background: var(--surface-active); }
+.perm-option.active { background: var(--brand-soft); }
+.perm-option .perm-name { font-size: 12.5px; font-weight: 650; }
+.perm-option.active .perm-name { color: var(--brand-strong); }
+.perm-option .perm-meta { font-size: 11px; color: var(--text-muted); line-height: 1.4; }

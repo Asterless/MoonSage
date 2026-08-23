@@ -45,7 +45,6 @@ fn test_model(
     batch: initial_batch(),
     next_id: 100,
     session_filter: "",
-    main_view: Chat,
     permission: "controlled-write",
     permission_menu_open: false,
     panel_open: true,
@@ -72,7 +71,6 @@ test "project switching selects a real project" {
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let (next, _) = update(model, SelectProject(1), emit)
   assert_eq(next.active_project, 1)
-  assert_eq(next.main_view, Chat)
 }
 
 ///|
@@ -393,16 +391,14 @@ test "viewport changes only flip layout at the compact boundary" {
 }
 
 ///|
-test "main navigation and permission selection update state" {
+test "permission selection updates state" {
   let model = test_model(
     [{ id: "s", title: "S", detail: "", messages: [] }],
     0,
     Idle,
   )
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (scheduled, _) = update(model, SetMainView(Scheduled), emit)
-  assert_eq(scheduled.main_view, Scheduled)
-  let (menu, _) = update(scheduled, TogglePermissionMenu, emit)
+  let (menu, _) = update(model, TogglePermissionMenu, emit)
   assert_true(menu.permission_menu_open)
   let (read_only, _) = update(menu, PermissionChanged("read-only"), emit)
   assert_eq(read_only.permission, "read-only")
@@ -424,7 +420,7 @@ test "session view exposes navigation state" {
   assert_true(session_html.contains("<aside"))
   assert_true(session_html.contains("aria-label=\"当前项目会话\""))
   assert_true(session_html.contains("aria-current=\"page\""))
-  assert_true(session_html.contains("aria-pressed=\"false\""))
+  assert_true(session_html.contains("搜索会话"))
 }
 
 ///|

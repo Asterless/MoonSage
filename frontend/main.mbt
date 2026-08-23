@@ -89,12 +89,6 @@ enum RequestState {
 } derive(Eq)
 
 ///|
-enum MainView {
-  Chat
-  Scheduled
-} derive(Debug, Eq)
-
-///|
 struct Model {
   draft : String
   projects : Array[Project]
@@ -110,7 +104,6 @@ struct Model {
   batch : BatchModel
   next_id : Int
   session_filter : String
-  main_view : MainView
   permission : String
   permission_menu_open : Bool
   panel_open : Bool
@@ -146,7 +139,6 @@ enum Msg {
   RunCommand(String)
   SelectSession(String)
   SelectProject(Int)
-  SetMainView(MainView)
   ToggleSidebar
   ToggleTheme
   ViewportChanged(Int)
@@ -240,7 +232,6 @@ fn initial_model() -> Model {
     batch: initial_batch(),
     next_id: next_available_id(projects, 2),
     session_filter: "",
-    main_view: Chat,
     permission: "controlled-write",
     permission_menu_open: false,
     panel_open: !compact,
@@ -909,7 +900,6 @@ fn update_conversation(
           ..model,
           projects,
           next_id: session_number + 1,
-          main_view: Chat,
           draft: "",
           command_open: false,
           search_open: false,
@@ -1015,7 +1005,6 @@ fn update_conversation(
           ..model,
           projects,
           active_project: index,
-          main_view: Chat,
           open_menu: "",
           workspace: {
             ..model.workspace,
@@ -1040,8 +1029,6 @@ fn update_conversation(
           ]),
         )
       }
-    SetMainView(view) =>
-      ({ ..model, main_view: view, command_open: false }, @rabbita.none)
     TogglePermissionMenu =>
       (
         { ..model, permission_menu_open: !model.permission_menu_open },
@@ -1176,7 +1163,6 @@ fn sync_project_on_pick(
       ..model,
       projects,
       active_project,
-      main_view: Chat,
       workspace: {
         ..model.workspace,
         id: project.id,
@@ -1233,20 +1219,13 @@ fn icon(name : String) -> Html {
 
 ///|
 fn message_view(message : Message) -> Html {
-  let label = if message.role == "user" { "你" } else { "MoonSage" }
-  let kind = if message.role == "user" { "message user" } else { "message" }
   if message.role == "user" {
-    div(class=kind, [
-      span(class="message-label", label),
+    div(class="message user", [
       div(class="message-body", [p(class="message-text", message.text)]),
     ])
   } else {
-    div(class=kind, [
-      span(class="message-avatar", [icon("sparkles")]),
-      div(class="message-content", [
-        span(class="message-label", label),
-        markdown_view(message.text),
-      ]),
+    div(class="message", [
+      div(class="message-content", [markdown_view(message.text)]),
     ])
   }
 }
@@ -2088,42 +2067,11 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
     "sidebar-search-wrap search-wrap-hidden"
   }
   aside(class="sidebar", attrs=sidebar_attrs, [
-    div(class="global-nav", [
-      div(class="global-nav-brand", [
-        span(class="brand-wordmark", "MoonSage"),
-        span(class="brand-caption", "工作台"),
-      ]),
-      button(
-        class="global-nav-item primary",
-        type_="button",
-        title="新对话",
-        attrs=@html.Attrs::build().aria_label("新对话"),
-        on_click=emit(NewSession),
-        [icon("square-plus"), span("新对话")],
-      ),
-      button(
-        class=if model.main_view is Scheduled {
-          "global-nav-item active"
-        } else {
-          "global-nav-item"
-        },
-        type_="button",
-        title="已安排",
-        attrs=@html.Attrs::build().aria_label("已安排"),
-        on_click=emit(SetMainView(Scheduled)),
-        [icon("square"), span("已安排")],
-      ),
-      button(
-        class="global-nav-item",
-        type_="button",
-        title="插件",
-        attrs=@html.Attrs::build().aria_label("插件"),
-        on_click=emit(ToggleBatch),
-        [icon("sparkles"), span("插件")],
-      ),
-    ]),
     div(class="sidebar-head", [
-      div(class="brand", [span(class="brand-wordmark", "项目")]),
+      div(class="brand", [
+        span(class="wordmark", [span("Moon"), span(class="accent", "Sage")]),
+        span(class="caption", "工作台"),
+      ]),
       button(
         class="search-toggle",
         type_="button",
@@ -2184,34 +2132,6 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
         ),
       ])
     },
-    div(class="sidebar-footer", [
-      div(class="sidebar-footer-theme", [
-        button(
-          class="theme-toggle",
-          type_="button",
-          title=if model.theme == "dark" {
-            "切换浅色主题"
-          } else {
-            "切换暗色主题"
-          },
-          attrs=@html.Attrs::build()
-            .aria_label(
-              if model.theme == "dark" {
-                "切换浅色主题"
-              } else {
-                "切换暗色主题"
-              },
-            )
-            .aria_pressed(if model.theme == "dark" { "true" } else { "false" }),
-          on_click=emit(ToggleTheme),
-          if model.theme == "dark" {
-            icon("sun")
-          } else {
-            icon("moon")
-          },
-        ),
-      ]),
-    ]),
   ])
 }
 
@@ -2822,13 +2742,7 @@ fn app() -> Val[Html] {
                   attrs=@html.Attrs::build().aria_label("对话内容"),
                   [
                     div(class="message-column", [
-                      if model.main_view is Scheduled {
-                        div(class="scheduled-empty", [
-                          div(class="empty-mark", [icon("square")]),
-                          h1("已安排"),
-                          p("当前还没有已安排的任务。"),
-                        ])
-                      } else if content.length() == 0 {
+                      if content.length() == 0 {
                         div(class="empty-state", [
                           div(class="empty-mark", [icon("file-code-2")]),
                           h1("开始新的对话"),
@@ -2862,21 +2776,11 @@ fn app() -> Val[Html] {
                     attrs=@html.Attrs::build().aria_label("发送消息"),
                     on_submit=emit(Submit),
                     [
-                      button(
-                        class="composer-tool",
-                        type_="button",
-                        title="添加上下文",
-                        attrs=@html.Attrs::build().aria_label("添加上下文"),
-                        on_click=emit(
-                          UsePrompt("请先了解当前项目上下文"),
-                        ),
-                        icon("paperclip"),
-                      ),
                       textarea(
                         class="composer-input",
                         value=model.draft,
                         rows=1,
-                        placeholder="输入消息，或输入 / 查看命令",
+                        placeholder="询问 MoonSage…",
                         autofocus=true,
                         disabled=sending,
                         attrs=@html.Attrs::build()
@@ -2894,90 +2798,108 @@ fn app() -> Val[Html] {
                         on_input=emit.map(value => DraftChanged(value)),
                         "",
                       ),
-                      div(class="composer-permission-wrap", [
-                        button(
-                          class="composer-permission",
-                          type_="button",
-                          title="选择 Agent 权限",
-                          attrs=@html.Attrs::build().aria_label(
-                            "选择 Agent 权限",
+                      div(class="composer-bar", [
+                        div(class="composer-left", [
+                          button(
+                            class="composer-tool",
+                            type_="button",
+                            title="添加上下文",
+                            attrs=@html.Attrs::build().aria_label("添加上下文"),
+                            on_click=emit(
+                              UsePrompt("请先了解当前项目上下文"),
+                            ),
+                            icon("paperclip"),
                           ),
-                          on_click=emit(TogglePermissionMenu),
-                          [
-                            span(class="permission-dot", ""),
-                            span(permission_label(model.permission)),
-                            icon("chevron-down"),
-                          ],
-                        ),
-                        if model.permission_menu_open {
-                          div(class="permission-menu", [
+                          div(class="permission-wrap", [
                             button(
-                              class=if model.permission == "read-only" {
-                                "permission-option active"
-                              } else {
-                                "permission-option"
-                              },
+                              class="permission",
                               type_="button",
-                              on_click=emit(PermissionChanged("read-only")),
-                              [
-                                span("只读"),
-                                span(
-                                  class="permission-option-meta",
-                                  "仅查看文件",
-                                ),
-                              ],
-                            ),
-                            button(
-                              class=if model.permission == "controlled-write" {
-                                "permission-option active"
-                              } else {
-                                "permission-option"
-                              },
-                              type_="button",
-                              on_click=emit(
-                                PermissionChanged("controlled-write"),
+                              title="选择 Agent 权限",
+                              attrs=@html.Attrs::build().aria_label(
+                                "选择 Agent 权限",
                               ),
+                              on_click=emit(TogglePermissionMenu),
                               [
-                                span("受控写入"),
-                                span(
-                                  class="permission-option-meta",
-                                  "需要确认",
-                                ),
+                                span(class="perm-dot", ""),
+                                span(permission_label(model.permission)),
+                                icon("chevron-down"),
                               ],
                             ),
-                            button(
-                              class=if model.permission == "full-auto" {
-                                "permission-option active"
-                              } else {
-                                "permission-option"
-                              },
-                              type_="button",
-                              on_click=emit(PermissionChanged("full-auto")),
-                              [
-                                span("完全访问"),
-                                span(
-                                  class="permission-option-meta",
-                                  "自动执行",
+                            if model.permission_menu_open {
+                              div(class="permission-menu", [
+                                button(
+                                  class=if model.permission == "read-only" {
+                                    "perm-option active"
+                                  } else {
+                                    "perm-option"
+                                  },
+                                  type_="button",
+                                  on_click=emit(
+                                    PermissionChanged("read-only"),
+                                  ),
+                                  [
+                                    span(class="perm-name", "只读"),
+                                    span(
+                                      class="perm-meta",
+                                      "仅查看文件，不修改任何内容",
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                          ])
-                        } else {
-                          div(class="permission-menu-placeholder", "")
-                        },
+                                button(
+                                  class=if model.permission == "controlled-write" {
+                                    "perm-option active"
+                                  } else {
+                                    "perm-option"
+                                  },
+                                  type_="button",
+                                  on_click=emit(
+                                    PermissionChanged("controlled-write"),
+                                  ),
+                                  [
+                                    span(class="perm-name", "受控写入"),
+                                    span(
+                                      class="perm-meta",
+                                      "修改文件前需要你逐条确认",
+                                    ),
+                                  ],
+                                ),
+                                button(
+                                  class=if model.permission == "full-auto" {
+                                    "perm-option active"
+                                  } else {
+                                    "perm-option"
+                                  },
+                                  type_="button",
+                                  on_click=emit(
+                                    PermissionChanged("full-auto"),
+                                  ),
+                                  [
+                                    span(class="perm-name", "完全访问"),
+                                    span(
+                                      class="perm-meta",
+                                      "自动执行写入，无需确认",
+                                    ),
+                                  ],
+                                ),
+                              ])
+                            } else {
+                              div(class="permission-menu-placeholder", "")
+                            },
+                          ]),
+                        ]),
+                        button(
+                          class="send-button",
+                          type_="submit",
+                          title="发送消息",
+                          attrs=@html.Attrs::build().aria_label("发送消息"),
+                          disabled=sending || model.draft.trim().is_empty(),
+                          if sending {
+                            icon("loader-circle")
+                          } else {
+                            icon("arrow-up")
+                          },
+                        ),
                       ]),
-                      button(
-                        class="send-button",
-                        type_="submit",
-                        title="发送消息",
-                        attrs=@html.Attrs::build().aria_label("发送消息"),
-                        disabled=sending || model.draft.trim().is_empty(),
-                        if sending {
-                          icon("loader-circle")
-                        } else {
-                          icon("arrow-up")
-                        },
-                      ),
                     ],
                   ),
                   div(

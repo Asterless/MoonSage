@@ -50,3 +50,20 @@
 - [x] **13. headless / JSON 事件输出**: `ask --stream-json` emits JSON Lines from `EngineEvent`, including tool lifecycle, retries, final output, and failures. Default terminal output is unchanged.
 - [x] **14. 子代理并行**: `ask` exposes a read-only `delegate_task` subagent tool. Adjacent independent delegations run with a bounded concurrency of three while preserving ordered tool results and events.
 - [x] **15. 技能/插件加载**: Loads bounded `AGENTS.md` and `CLAUDE.md` project instructions for ask/chat; MCP supplies the pluggable stdio tool surface.
+
+## 前端改版原型对齐（后端缺口）
+
+> 依据 `frontend/prototype.html` 与前端实现的对比。以下项需要后端（`frontend/dev_server.mjs` 等）提供数据或端点，前端无法独立完成，故暂记于此。
+
+- [ ] **16. 顶栏分支切换菜单**
+  - 位置: `frontend/main.mbt` 顶栏 `.branch-pill`
+  - 内容: 原型中分支胶囊点击展开分支列表（main / develop / feat/…）并可切换；当前胶囊无 `on_click`、无菜单。需要后端新增「列出分支」与「检出/切换分支」端点（现有 `/api/workspaces/:id/branch` 仅用于创建分支）。
+- [ ] **17. Git 分区 PR / Issues 计数**
+  - 位置: `frontend/main.mbt` `git_section_view`
+  - 内容: 原型显示 `Pull Requests 3` / `Issues 5`，当前硬编码为 `0`。需要后端 GitHub 集成或数据源。
+- [ ] **18. 会话信息 Token 用量行**
+  - 位置: `frontend/main.mbt` `session_info_pane`
+  - 内容: 原型显示「Token 12,480 / 200,000」，当前以「分支」行代替。需要后端追踪会话 token 用量并下发。
+- [ ] **19. Git 同步操作按钮**
+  - 位置: `frontend/main.mbt` `git_sync_pane`
+  - 内容: 「同步 / 拉取 / 拉取并合并 / 推送」按钮当前无 `on_click`。需要后端 git fetch / merge / push 端点。
