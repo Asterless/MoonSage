@@ -52,6 +52,7 @@ fn test_model(
     changes_open: false,
     git_section_open: true,
     projects_section_open: true,
+    projects_collapsed: false,
     open_menu: "",
     rename_target: "",
     rename_draft: "",
@@ -71,6 +72,23 @@ test "project switching selects a real project" {
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let (next, _) = update(model, SelectProject(1), emit)
   assert_eq(next.active_project, 1)
+}
+
+///|
+test "clicking the active project toggles collapse" {
+  let model = {
+    ..test_model([], 0, Idle),
+    projects: [
+      { id: "one", name: "One", path: "/one", sessions: [], active_session: 0 },
+      { id: "two", name: "Two", path: "/two", sessions: [], active_session: 0 },
+    ],
+  }
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (collapsed, _) = update(model, SelectProject(0), emit)
+  assert_eq(collapsed.active_project, 0)
+  assert_eq(collapsed.projects_collapsed, true)
+  let (expanded, _) = update(collapsed, SelectProject(0), emit)
+  assert_eq(expanded.projects_collapsed, false)
 }
 
 ///|
@@ -199,6 +217,20 @@ test "new session skips every persisted session id" {
 }
 
 ///|
+test "new session jumps to an existing empty 新对话 instead of duplicating" {
+  let sessions = [
+    { id: "session-1", title: "新对话", detail: "", messages: [] },
+    { id: "session-2", title: "Old", detail: "", messages: [] },
+  ]
+  let model = test_model(sessions, 1, Idle)
+  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
+  let (next, _) = update(model, NewSession, emit)
+  assert_eq(next.projects[0].sessions.length(), 2)
+  assert_eq(next.projects[0].active_session, 0)
+  assert_eq(next.workspace.session_id, "session-1")
+}
+
+///|
 test "workspace sync creates a project without creating a conversation" {
   let model = { ..test_model([], 0, Idle), projects: [] }
   let workspace = {
@@ -242,39 +274,32 @@ test "filtered session actions use the original session id" {
     { id: "b", title: "Needle", detail: "", messages: [] },
     { id: "c", title: "Charlie", detail: "", messages: [] },
   ]
-  let groups = group_sessions(sessions, "needle")
-  assert_eq(groups.length(), 1)
-  assert_eq(groups[0].1.length(), 1)
-  assert_eq(groups[0].1[0].id, "b")
+  let filtered = filtered_sessions(sessions, "needle")
+  assert_eq(filtered.length(), 1)
+  assert_eq(filtered[0].id, "b")
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let model = test_model(sessions, 0, Idle)
-  let (selected, _) = update(model, SelectSession(groups[0].1[0].id), emit)
+  let (selected, _) = update(model, SelectSession(filtered[0].id), emit)
   assert_eq(project_session_id(selected.projects[0]), "b")
-  let (deleted, _) = delete_session(model, groups[0].1[0].id)
+  let (deleted, _) = delete_session(model, filtered[0].id)
   assert_eq(deleted.projects[0].sessions.length(), 2)
   assert_eq(deleted.projects[0].sessions[0].id, "a")
   assert_eq(deleted.projects[0].sessions[1].id, "c")
 }
 
 ///|
-test "session grouping never drops conversations at small counts" {
+test "session list is flattened newest-first without dropping" {
   let sessions = [
     { id: "a", title: "A", detail: "", messages: [] },
     { id: "b", title: "B", detail: "", messages: [] },
     { id: "c", title: "C", detail: "", messages: [] },
   ]
-  let one = group_sessions([sessions[0]], "")
-  assert_eq(one.length(), 1)
-  assert_eq(one[0].1.map(session => session.id), ["a"])
-  let two = group_sessions([sessions[0], sessions[1]], "")
-  assert_eq(two.length(), 2)
-  assert_eq(two[0].1.map(session => session.id), ["b"])
-  assert_eq(two[1].1.map(session => session.id), ["a"])
-  let three = group_sessions(sessions, "")
-  assert_eq(three.length(), 3)
-  assert_eq(three[0].1.map(session => session.id), ["c"])
-  assert_eq(three[1].1.map(session => session.id), ["b"])
-  assert_eq(three[2].1.map(session => session.id), ["a"])
+  let one = filtered_sessions([sessions[0]], "")
+  assert_eq(one.map(session => session.id), ["a"])
+  let two = filtered_sessions([sessions[0], sessions[1]], "")
+  assert_eq(two.map(session => session.id), ["b", "a"])
+  let three = filtered_sessions(sessions, "")
+  assert_eq(three.map(session => session.id), ["c", "b", "a"])
 }
 
 ///|

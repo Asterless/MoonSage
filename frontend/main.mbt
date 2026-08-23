@@ -111,6 +111,7 @@ struct Model {
   changes_open : Bool
   git_section_open : Bool
   projects_section_open : Bool
+  projects_collapsed : Bool
   open_menu : String
   rename_target : String
   rename_draft : String
@@ -233,6 +234,7 @@ fn initial_model() -> Model {
     changes_open: false,
     git_section_open: true,
     projects_section_open: true,
+    projects_collapsed: false,
     open_menu: "",
     rename_target: "",
     rename_draft: "",
@@ -285,6 +287,17 @@ fn project_session_index(project : Project) -> Int {
 fn session_index_by_id(project : Project, session_id : String) -> Int? {
   for index, session in project.sessions {
     if session.id == session_id {
+      return Some(index)
+    }
+  }
+  None
+}
+
+///|
+// An empty "新对话" is one the user created but never typed into.
+fn empty_new_session_index(project : Project) -> Int? {
+  for index, session in project.sessions {
+    if session.title == "新对话" && session.messages.is_empty() {
       return Some(index)
     }
   }
@@ -874,26 +887,43 @@ fn update_conversation(
       if model.active_project >= model.projects.length() {
         (model, @rabbita.none)
       } else {
-        let projects = Array::copy(model.projects)
-        let project = projects[model.active_project]
-        let session_number = next_available_id(model.projects, model.next_id)
-        let session_id = "session-\{session_number}"
-        let sessions = Array::copy(project.sessions)
-        sessions.push({
-          id: session_id,
-          title: "新对话",
-          detail: "刚刚",
-          messages: [],
-        })
-        projects[model.active_project] = {
-          ..project,
-          sessions,
-          active_session: sessions.length() - 1,
+        let project = model.projects[model.active_project]
+        let existing = empty_new_session_index(project)
+        let (projects, session_id, next_id) = match existing {
+          Some(index) => {
+            let projects = Array::copy(model.projects)
+            projects[model.active_project] = {
+              ..project,
+              active_session: index,
+            }
+            (projects, project.sessions[index].id, model.next_id)
+          }
+          None => {
+            let projects = Array::copy(model.projects)
+            let session_number = next_available_id(
+              model.projects,
+              model.next_id,
+            )
+            let session_id = "session-\{session_number}"
+            let sessions = Array::copy(project.sessions)
+            sessions.push({
+              id: session_id,
+              title: "新对话",
+              detail: "刚刚",
+              messages: [],
+            })
+            projects[model.active_project] = {
+              ..project,
+              sessions,
+              active_session: sessions.length() - 1,
+            }
+            (projects, session_id, session_number + 1)
+          }
         }
         let next = {
           ..model,
           projects,
-          next_id: session_number + 1,
+          next_id,
           draft: "",
           command_open: false,
           search_open: false,
@@ -985,6 +1015,15 @@ fn update_conversation(
     SelectProject(index) =>
       if index < 0 || index >= model.projects.length() {
         (model, @rabbita.none)
+      } else if index == model.active_project {
+        (
+          {
+            ..model,
+            projects_collapsed: !model.projects_collapsed,
+            open_menu: "",
+          },
+          @rabbita.none,
+        )
       } else {
         let project = model.projects[index]
         let projects = Array::copy(model.projects)
@@ -999,6 +1038,7 @@ fn update_conversation(
           ..model,
           projects,
           active_project: index,
+          projects_collapsed: false,
           open_menu: "",
           workspace: {
             ..model.workspace,
@@ -1343,11 +1383,10 @@ fn command_menu(draft : String, emit : Emit[Msg]) -> Html {
 ///|
 
 ///|
-fn group_sessions(
+fn filtered_sessions(
   sessions : Array[Session],
   filter : String,
-) -> Array[(String, Array[Session])] {
-  // Apply filter first
+) -> Array[Session] {
   let filtered = if filter.trim() == "" {
     sessions
   } else {
@@ -1356,37 +1395,13 @@ fn group_sessions(
       s.title.to_lower().contains(lower) || s.detail.to_lower().contains(lower)
     })
   }
-  if filtered.is_empty() {
-    return []
-  }
-  // Group by position: newest sessions at the end of the array
+  // 平铺：最新在前（数组尾部为最新会话，倒序输出）
+  let reversed : Array[Session] = []
   let len = filtered.length()
-  let groups : Array[(String, Array[Session])] = []
-  let today_start = if len >= 1 { len - 1 } else { 0 }
-  let yesterday_start = if len >= 3 { len - 2 } else { 0 }
-  // Split into groups
-  if today_start < len {
-    let today_items : Array[Session] = []
-    for i = today_start; i < len; i = i + 1 {
-      today_items.push(filtered[i])
-    }
-    groups.push(("今天", today_items))
+  for i = 0; i < len; i = i + 1 {
+    reversed.push(filtered[len - 1 - i])
   }
-  if yesterday_start < today_start {
-    let yesterday_items : Array[Session] = []
-    for i = yesterday_start; i < today_start; i = i + 1 {
-      yesterday_items.push(filtered[i])
-    }
-    groups.push(("昨天", yesterday_items))
-  }
-  if 0 < yesterday_start {
-    let earlier_items : Array[Session] = []
-    for i = 0; i < yesterday_start; i = i + 1 {
-      earlier_items.push(filtered[i])
-    }
-    groups.push(("更早", earlier_items))
-  }
-  groups
+  reversed
 }
 
 ///|
@@ -1883,7 +1898,11 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
   for index, project in model.projects {
     let is_active = index == model.active_project
     let renaming_project = is_active && model.rename_target == "project"
-    let project_class = if is_active { "project open" } else { "project" }
+    let project_class = if is_active && !model.projects_collapsed {
+      "project open"
+    } else {
+      "project"
+    }
     let head_class = if renaming_project {
       "project-head renaming"
     } else {
@@ -1891,81 +1910,79 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
     }
     let session_rows : Array[Html] = []
     if is_active {
-      for group in group_sessions(project.sessions, model.session_filter) {
-        for session in group.1 {
-          let active = session.id == project_session_id(project)
-          let renaming_session = model.rename_target == "session:" + session.id
-          session_rows.push(
-            div(
-              class=if renaming_session {
-                "session-row renaming"
-              } else {
-                "session-row"
-              },
-              [
-                if renaming_session {
-                  input(
-                    class="rename-input",
-                    value=model.rename_draft,
-                    autofocus=true,
-                    attrs=@html.Attrs::build()
-                      .aria_label("重命名会话")
-                      .on_keydown(event => {
-                        if event.key() == "Enter" {
-                          event.prevent_default()
-                          emit(CommitRename)
-                        } else if event.key() == "Escape" {
-                          event.prevent_default()
-                          emit(CancelRename)
-                        } else {
-                          @rabbita.none
-                        }
-                      }),
-                    on_input=emit.map(value => RenameDraftChanged(value)),
-                  )
-                } else {
-                  button(
-                    class=if active { "session active" } else { "session" },
-                    type_="button",
-                    attrs=@html.Attrs::build().aria_current(
-                      if active {
-                        "page"
+      for session in filtered_sessions(project.sessions, model.session_filter) {
+        let active = session.id == project_session_id(project)
+        let renaming_session = model.rename_target == "session:" + session.id
+        session_rows.push(
+          div(
+            class=if renaming_session {
+              "session-row renaming"
+            } else {
+              "session-row"
+            },
+            [
+              if renaming_session {
+                input(
+                  class="rename-input",
+                  value=model.rename_draft,
+                  autofocus=true,
+                  attrs=@html.Attrs::build()
+                    .aria_label("重命名会话")
+                    .on_keydown(event => {
+                      if event.key() == "Enter" {
+                        event.prevent_default()
+                        emit(CommitRename)
+                      } else if event.key() == "Escape" {
+                        event.prevent_default()
+                        emit(CancelRename)
                       } else {
-                        "false"
-                      },
-                    ),
-                    on_click=emit(SelectSession(session.id)),
-                    [
-                      span(class="session-title", session.title),
-                      span(class="session-detail", session.detail),
-                    ],
-                  )
-                },
+                        @rabbita.none
+                      }
+                    }),
+                  on_input=emit.map(value => RenameDraftChanged(value)),
+                )
+              } else {
                 button(
-                  class="more-btn",
+                  class=if active { "session active" } else { "session" },
                   type_="button",
-                  title="更多操作",
-                  attrs=@html.Attrs::build().aria_label("更多操作"),
-                  on_click=emit(OpenMenu("session:" + session.id)),
-                  icon("more-horizontal"),
-                ),
-                button(
-                  class="session-delete",
-                  type_="button",
-                  title="删除会话",
-                  attrs=@html.Attrs::build().aria_label("删除会话"),
-                  on_click=emit(RequestDelete("session:" + session.id)),
-                  [icon("x")],
-                ),
-                if model.open_menu == "session:" + session.id {
-                  session_menu_view(model, session.id, emit)
-                } else {
-                  div(class="menu-placeholder", "")
-                },
-              ],
-            ),
-          )
-        }
+                  attrs=@html.Attrs::build().aria_current(
+                    if active {
+                      "page"
+                    } else {
+                      "false"
+                    },
+                  ),
+                  on_click=emit(SelectSession(session.id)),
+                  [
+                    span(class="session-title", session.title),
+                    span(class="session-detail", session.detail),
+                  ],
+                )
+              },
+              button(
+                class="more-btn",
+                type_="button",
+                title="更多操作",
+                attrs=@html.Attrs::build().aria_label("更多操作"),
+                on_click=emit(OpenMenu("session:" + session.id)),
+                icon("more-horizontal"),
+              ),
+              button(
+                class="session-delete",
+                type_="button",
+                title="删除会话",
+                attrs=@html.Attrs::build().aria_label("删除会话"),
+                on_click=emit(RequestDelete("session:" + session.id)),
+                [icon("x")],
+              ),
+              if model.open_menu == "session:" + session.id {
+                session_menu_view(model, session.id, emit)
+              } else {
+                div(class="menu-placeholder", "")
+              },
+            ],
+          ),
+        )
       }
     }
     let session_area : Array[Html] = if is_active {
@@ -2042,7 +2059,7 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
             title="新建会话",
             attrs=@html.Attrs::build().aria_label("新建会话"),
             on_click=emit(NewSession),
-            icon("square-plus"),
+            icon("plus"),
           ),
           if is_active && model.open_menu == "project" {
             project_menu_view(model, emit)
@@ -2118,7 +2135,7 @@ fn session_view(model : Model, emit : Emit[Msg]) -> Html {
                 title="添加项目",
                 attrs=@html.Attrs::build().aria_label("添加项目"),
                 on_click=emit(WorkspacePick),
-                icon("square-plus"),
+                icon("plus"),
               ),
             ]),
             div(class="section-body", project_blocks),
@@ -2758,12 +2775,8 @@ fn app() -> Val[Html] {
                       } else {
                         div(content)
                       },
-                      if active.messages.length() == 2 &&
-                        model.active_project < model.projects.length() &&
-                        project_session_index(
-                          model.projects[model.active_project],
-                        ) ==
-                        0 {
+                      if active.messages.is_empty() &&
+                        model.active_project < model.projects.length() {
                         prompt_suggestions(emit)
                       } else {
                         div(class="prompt-placeholder", "")

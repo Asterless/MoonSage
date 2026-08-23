@@ -82,3 +82,11 @@
 - [ ] **24. 变更面板「暂存全部」按钮**
   - 位置: `frontend/main.mbt` `changes_panel_view` 的 `.changes-add`（约 2545）
   - 内容: 「暂存全部」需要后端 git stage-all 端点（新增，不在 #19 的 fetch/merge/push 内）；当前按钮已禁用（移除了误接的 `ToggleChanges`）。
+
+## 接入外部 Coding 工具
+可以，而且你这个项目（MoonSage）的架构本身就很适合接。关键是分清"接谁"和"接到哪一层"：
+
+- 换/扩底层模型
+当前已经有 `MOONSAGE_PROVIDER`（`openai` / `anthropic` / `ollama`）和 `MOONSAGE_BASE_URL` 这套抽象了。可以考虑"接入 Claude Code / Codex 的 coding 能力"，本质上底层就是换更强、更会写代码的模型。用它们当"子代理/工具"（最实际）当前项目的 agent 可以保留（负责规划、搜索 Mooncakes、调度），把"写代码/改代码"这一步委派出去：
+- 通过 **MCP** 挂一个外部 coding agent（你已经有 MCP 支持，`MOONSAGE_MCP`）。
+- 或者用 **Claude Code 的 headless/CLI 模式**（`claude -p "任务"`）作为子进程工具调用，让它读写文件、跑命令，只管传 prompt 和收集结果。现有的 `delegate_task` 只读子代理、`run_moon` 工具都是这种"调用外部进程"的现成模式。
