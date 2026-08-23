@@ -34,6 +34,7 @@ jobs:
 
       # Interface consistency: regenerating .mbti must not change anything.
       - name: Interface consistency
+        if: matrix.os == 'ubuntu-latest'
         run: |
           moon info
           git diff --exit-code
