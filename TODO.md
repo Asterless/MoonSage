@@ -67,3 +67,9 @@
 - [ ] **19. Git 同步操作按钮**
   - 位置: `frontend/main.mbt` `git_sync_pane`
   - 内容: 「同步 / 拉取 / 拉取并合并 / 推送」按钮当前无 `on_click`。需要后端 git fetch / merge / push 端点。
+- [ ] **20. Git 同步面板远程 URL 行**
+  - 位置: `frontend/main.mbt` `git_sync_pane`
+  - 内容: 原型在「远程」下方显示 `git-sync-url`（如 `github.com/moonsage/mooncake.git`），当前 `WorkspaceModel` 无 remote URL 字段、面板缺该行。需要后端在 `workspaceStatus` 返回 `remote_url`。
+- [ ] **21. 右侧栏「上下文文件」语义**
+  - 位置: `frontend/main.mbt` `session_info_pane`
+  - 内容: 原型显示 agent 实际读取/修改/新增的上下文文件（read/modified/added），当前以工作区 git 变更列表代替。需要后端追踪会话上下文文件并下发。

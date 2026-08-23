@@ -2340,6 +2340,19 @@ fn change_badge(change : WorkspaceChange) -> (String, String) {
 }
 
 ///|
+fn change_status(change : WorkspaceChange) -> (String, String) {
+  if change.untracked {
+    ("added", "+")
+  } else if change.index == "D" || change.worktree == "D" {
+    ("deleted", "−")
+  } else if change.staged {
+    ("staged", "✓")
+  } else {
+    ("modified", "~")
+  }
+}
+
+///|
 fn session_info_pane(model : Model, _emit : Emit[Msg]) -> Html {
   let changes = model.workspace.changes
   div(class="rs-pane active", [
@@ -2546,7 +2559,7 @@ fn changes_panel_view(model : Model, emit : Emit[Msg]) -> Html {
     div(
       class="changes-files",
       changes.map(fn(change) {
-        let (badge_class, glyph) = change_badge(change)
+        let (badge_class, glyph) = change_status(change)
         button(class="change-file", type_="button", [
           span(class="change-status \{badge_class}", glyph),
           span(class="change-name", file_basename(change.path)),
@@ -2703,7 +2716,7 @@ fn app() -> Val[Html] {
                           model.workspace.branch
                         },
                       ),
-                      icon("chevron-down"),
+                      span(class="caret", [icon("chevron-down")]),
                     ],
                   ),
                 ]),
@@ -2804,7 +2817,9 @@ fn app() -> Val[Html] {
                             class="composer-tool",
                             type_="button",
                             title="添加上下文",
-                            attrs=@html.Attrs::build().aria_label("添加上下文"),
+                            attrs=@html.Attrs::build().aria_label(
+                              "添加上下文",
+                            ),
                             on_click=emit(
                               UsePrompt("请先了解当前项目上下文"),
                             ),
@@ -2834,9 +2849,7 @@ fn app() -> Val[Html] {
                                     "perm-option"
                                   },
                                   type_="button",
-                                  on_click=emit(
-                                    PermissionChanged("read-only"),
-                                  ),
+                                  on_click=emit(PermissionChanged("read-only")),
                                   [
                                     span(class="perm-name", "只读"),
                                     span(
@@ -2846,7 +2859,8 @@ fn app() -> Val[Html] {
                                   ],
                                 ),
                                 button(
-                                  class=if model.permission == "controlled-write" {
+                                  class=if model.permission ==
+                                    "controlled-write" {
                                     "perm-option active"
                                   } else {
                                     "perm-option"
@@ -2870,9 +2884,7 @@ fn app() -> Val[Html] {
                                     "perm-option"
                                   },
                                   type_="button",
-                                  on_click=emit(
-                                    PermissionChanged("full-auto"),
-                                  ),
+                                  on_click=emit(PermissionChanged("full-auto")),
                                   [
                                     span(class="perm-name", "完全访问"),
                                     span(
