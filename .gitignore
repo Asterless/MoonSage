@@ -6,6 +6,7 @@ target
 .mooncakes/
 .moonagent/
 .moonsage/
+.claude/
 .env
 .env.*
 !.env.example
