@@ -48,6 +48,15 @@ fn test_model(
     main_view: Chat,
     permission: "controlled-write",
     permission_menu_open: false,
+    panel_open: true,
+    right_tab: "session",
+    changes_open: false,
+    git_section_open: true,
+    projects_section_open: true,
+    open_menu: "",
+    rename_target: "",
+    rename_draft: "",
+    confirm_target: "",
   }
 }
 
@@ -129,7 +138,7 @@ test "new and deleted sessions stay within the active project" {
   let (created, _) = update(model, NewSession, emit)
   assert_eq(created.projects[0].sessions.length(), 2)
   assert_eq(created.projects[1].sessions.length(), 1)
-  let (deleted, _) = update(created, DeleteSession("one"), emit)
+  let (deleted, _) = delete_session(created, "one")
   assert_eq(deleted.projects[0].sessions.length(), 1)
   assert_eq(deleted.projects[1].sessions.length(), 1)
 }
@@ -243,7 +252,7 @@ test "filtered session actions use the original session id" {
   let model = test_model(sessions, 0, Idle)
   let (selected, _) = update(model, SelectSession(groups[0].1[0].id), emit)
   assert_eq(project_session_id(selected.projects[0]), "b")
-  let (deleted, _) = update(model, DeleteSession(groups[0].1[0].id), emit)
+  let (deleted, _) = delete_session(model, groups[0].1[0].id)
   assert_eq(deleted.projects[0].sessions.length(), 2)
   assert_eq(deleted.projects[0].sessions[0].id, "a")
   assert_eq(deleted.projects[0].sessions[1].id, "c")
@@ -277,19 +286,10 @@ test "deleting an inactive session preserves the logical active session" {
     { id: "b", title: "B", detail: "", messages: [] },
     { id: "c", title: "C", detail: "", messages: [] },
   ]
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (before, _) = update(
-    test_model(sessions, 1, Idle),
-    DeleteSession("a"),
-    emit,
-  )
+  let (before, _) = delete_session(test_model(sessions, 1, Idle), "a")
   assert_eq(project_session_id(before.projects[0]), "b")
   assert_eq(before.projects[0].active_session, 0)
-  let (after, _) = update(
-    test_model(sessions, 1, Idle),
-    DeleteSession("c"),
-    emit,
-  )
+  let (after, _) = delete_session(test_model(sessions, 1, Idle), "c")
   assert_eq(project_session_id(after.projects[0]), "b")
   assert_eq(after.projects[0].active_session, 1)
 }
@@ -301,26 +301,13 @@ test "deleting the active session selects its nearest remaining neighbor" {
     { id: "b", title: "B", detail: "", messages: [] },
     { id: "c", title: "C", detail: "", messages: [] },
   ]
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  let (middle, _) = update(
-    test_model(sessions, 1, Idle),
-    DeleteSession("b"),
-    emit,
-  )
+  let (middle, _) = delete_session(test_model(sessions, 1, Idle), "b")
   assert_eq(project_session_id(middle.projects[0]), "c")
   assert_eq(middle.workspace.session_id, "c")
-  let (last, _) = update(
-    test_model(sessions, 2, Idle),
-    DeleteSession("c"),
-    emit,
-  )
+  let (last, _) = delete_session(test_model(sessions, 2, Idle), "c")
   assert_eq(project_session_id(last.projects[0]), "b")
   assert_eq(last.workspace.session_id, "b")
-  let (empty, _) = update(
-    test_model([sessions[0]], 0, Idle),
-    DeleteSession("a"),
-    emit,
-  )
+  let (empty, _) = delete_session(test_model([sessions[0]], 0, Idle), "a")
   assert_true(empty.projects[0].sessions.is_empty())
   assert_eq(empty.workspace.session_id, "")
 }
@@ -349,20 +336,19 @@ test "deleting the request session clears its agent state" {
     { id: "origin", title: "Origin", detail: "", messages: [] },
     { id: "other", title: "Other", detail: "", messages: [] },
   ]
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let sending = test_model(
     sessions,
     1,
     Sending(test_request(7, "origin", "hi")),
   )
-  let (after_sending, _) = update(sending, DeleteSession("origin"), emit)
+  let (after_sending, _) = delete_session(sending, "origin")
   assert_true(after_sending.request is Idle)
   let failed = test_model(
     sessions,
     1,
     Failed(test_request(8, "origin", "hi"), "failed"),
   )
-  let (after_failed, _) = update(failed, DeleteSession("origin"), emit)
+  let (after_failed, _) = delete_session(failed, "origin")
   assert_true(after_failed.request is Idle)
 }
 
@@ -424,28 +410,8 @@ test "main navigation and permission selection update state" {
 }
 
 ///|
-test "workspace files group by top-level directory and filter by full path" {
-  let groups = workspace_file_groups(
-    ["README.md", "src/main.mbt", "src/lib/util.mbt", "tests/main.mbt"],
-    "",
-  )
-  assert_eq(groups.length(), 3)
-  assert_eq(groups[0].label, "根目录")
-  assert_eq(groups[0].files[0].relative_path, "README.md")
-  assert_eq(groups[1].label, "src")
-  assert_eq(groups[1].files[1].relative_path, "lib/util.mbt")
-  let filtered = workspace_file_groups(
-    ["README.md", "src/main.mbt", "src/lib/util.mbt", "tests/main.mbt"],
-    "util",
-  )
-  assert_eq(filtered.length(), 1)
-  assert_eq(filtered[0].label, "src")
-  assert_eq(filtered[0].files[0].path, "src/lib/util.mbt")
-}
-
-///|
 #warnings("-alert_unstable")
-test "semantic views expose navigation and workspace states" {
+test "session view exposes navigation state" {
   let model = test_model(
     [{ id: "s", title: "S", detail: "", messages: [] }],
     0,
@@ -459,28 +425,6 @@ test "semantic views expose navigation and workspace states" {
   assert_true(session_html.contains("aria-label=\"当前项目会话\""))
   assert_true(session_html.contains("aria-current=\"page\""))
   assert_true(session_html.contains("aria-pressed=\"false\""))
-  let workspace = {
-    ..initial_workspace(),
-    open: true,
-    files: ["README.md", "src/main.mbt"],
-    selected_path: "src/main.mbt",
-  }
-  let workspace_html = @rabbita.render_to_string(fn() {
-    Val::constant(workspace_view(workspace, false, emit))
-  })
-  assert_true(workspace_html.contains("role=\"tab\""))
-  assert_true(workspace_html.contains("aria-selected=\"true\""))
-  assert_true(workspace_html.contains("aria-expanded=\"true\""))
-  assert_true(workspace_html.contains("aria-current=\"location\""))
-  assert_true(workspace_html.contains("根目录"))
-  assert_true(workspace_html.contains("src"))
-  assert_true(workspace_html.contains("Local · ready"))
-  assert_false(workspace_html.contains("{workspace.status}"))
-  let modal_html = @rabbita.render_to_string(fn() {
-    Val::constant(workspace_view(workspace, true, emit))
-  })
-  assert_true(modal_html.contains("role=\"dialog\""))
-  assert_true(modal_html.contains("aria-modal=\"true\""))
 }
 
 ///|
@@ -818,7 +762,7 @@ test "Markdown renders tables, thematic breaks, and break types" {
 }
 
 ///|
-test "workspace decodes files and git status" {
+test "workspace decodes registry, pick, and git status" {
   assert_eq(
     decode_workspace_registry(
       "{\"workspaces\":[{\"id\":\"workspace-1\",\"name\":\"demo\"}]}",
@@ -842,21 +786,7 @@ test "workspace decodes files and git status" {
     Some(("workspace-2", "local")),
   )
   assert_true(workspace_pick_cancelled("{\"cancelled\":true}"))
-  assert_eq(
-    decode_workspace_tree(
-      "{\"root\":\"demo\",\"files\":[\"main.mbt\",\"src/lib.mbt\"]}",
-    ),
-    Some(("demo", ["main.mbt", "src/lib.mbt"])),
-  )
-  assert_eq(
-    decode_workspace_file("{\"content\":\"a\",\"line_endings\":\"crlf\"}"),
-    Some(("a", "crlf")),
-  )
-  let workspace = {
-    ..initial_workspace(),
-    revision: "old-workspace-revision",
-    file_revision: "file-revision",
-  }
+  let workspace = { ..initial_workspace(), revision: "old-workspace-revision" }
   guard apply_workspace_status(
       workspace, "{\"branch\":\"codex/workspace\",\"revision\":\"workspace-revision\",\"changes\":[{\"path\":\"main.mbt\",\"index\":\"M\",\"worktree\":\" \",\"staged\":true,\"unstaged\":false,\"untracked\":false}]}",
     )
@@ -865,20 +795,18 @@ test "workspace decodes files and git status" {
   }
   assert_eq(updated.branch, "codex/workspace")
   assert_eq(updated.revision, "workspace-revision")
-  assert_eq(updated.file_revision, "file-revision")
   assert_eq(updated.changes.length(), 1)
   assert_true(updated.changes[0].staged)
 }
 
 ///|
-test "workspace accepts an empty registry and keeps file revisions separate" {
+test "workspace accepts an empty registry" {
   let emit : Emit[Msg] = Emit(_ => @rabbita.none)
   let existing = {
     ..initial_workspace(),
     id: "workspace-old",
     name: "Old",
     revision: "workspace-revision",
-    selected_path: "main.mbt",
   }
   guard workspace_update(
       existing,
@@ -891,71 +819,6 @@ test "workspace accepts an empty registry and keeps file revisions separate" {
   assert_eq(cleared.id, "")
   assert_true(cleared.entries.is_empty())
   assert_eq(cleared.error, "")
-  let selected = {
-    ..existing,
-    id: "workspace-current",
-    content: "old",
-    saved_content: "old",
-  }
-  guard workspace_update(
-      selected,
-      WorkspaceFileReceived(
-        "workspace-current", "main.mbt", "{\"content\":\"new\",\"line_endings\":\"lf\",\"revision\":\"file-revision\"}",
-      ),
-      emit,
-    )
-    is Some((loaded, _)) else {
-    fail("expected file update")
-  }
-  assert_eq(loaded.revision, "workspace-revision")
-  assert_eq(loaded.file_revision, "file-revision")
-}
-
-///|
-test "workspace protects unsaved editor state from stale saves" {
-  let workspace = {
-    ..initial_workspace(),
-    id: "workspace-1",
-    selected_path: "main.mbt",
-    content: "newer",
-    saved_content: "old",
-    loading: true,
-  }
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  guard workspace_update(
-      workspace,
-      WorkspaceFileSaved("workspace-1", "main.mbt", "older request"),
-      emit,
-    )
-    is Some((updated, _)) else {
-    fail("expected workspace update")
-  }
-  assert_eq(updated.content, "newer")
-  assert_eq(updated.saved_content, "old")
-  assert_true(workspace_changed(updated))
-}
-
-///|
-test "workspace ignores file responses from a different workspace" {
-  let workspace = {
-    ..initial_workspace(),
-    id: "workspace-new",
-    selected_path: "README.md",
-    content: "new workspace",
-    saved_content: "new workspace",
-  }
-  let emit : Emit[Msg] = Emit(_ => @rabbita.none)
-  guard workspace_update(
-      workspace,
-      WorkspaceFileReceived(
-        "workspace-old", "README.md", "{\"content\":\"old workspace\",\"line_endings\":\"lf\"}",
-      ),
-      emit,
-    )
-    is Some((updated, _)) else {
-    fail("expected workspace update")
-  }
-  assert_true(updated == workspace)
 }
 
 ///|
