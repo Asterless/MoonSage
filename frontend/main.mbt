@@ -198,12 +198,6 @@ let commands : Array[(String, String)] = [
 ]
 
 ///|
-
-///|
-
-///|
-
-///|
 fn initial_model() -> Model {
   let loaded_projects = match load_persisted_state() {
     Some(projects) => projects
