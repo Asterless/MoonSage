@@ -33,11 +33,14 @@ jobs:
         run: moon fmt --check
 
       # Interface consistency: regenerating .mbti must not change anything.
+      # `--ignore-blank-lines` tolerates the trailing blank line that moonc
+      # 0.10.9 appends to .mbti on Linux but not on Windows, so the check
+      # stays meaningful without failing on platform line-ending noise.
       - name: Interface consistency
         if: matrix.os == 'ubuntu-latest'
         run: |
           moon info
-          git diff --exit-code
+          git diff --ignore-blank-lines --exit-code
 
       - name: Test
         run: moon test
