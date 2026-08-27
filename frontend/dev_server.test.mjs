@@ -98,7 +98,7 @@ test("rejects encoded parent traversal", () => {
 });
 
 test("rejects Windows backslash traversal", { skip: process.platform !== "win32" }, () => {
-  assert.equal(resolveRequestPath("/%2e%2e%5cmooncake-secret%5cx"), null);
+  assert.equal(resolveRequestPath("/%2e%2e%5cmoonsage-secret%5cx"), null);
 });
 
 test("rejects malformed URL encoding", () => {

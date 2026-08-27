@@ -69,13 +69,13 @@
   - 内容: 「同步 / 拉取 / 拉取并合并 / 推送」按钮当前无 `on_click`。需要后端 git fetch / merge / push 端点。
 - [ ] **20. Git 同步面板远程 URL 行**
   - 位置: `frontend/main.mbt` `git_sync_pane`
-  - 内容: 原型在「远程」下方显示 `git-sync-url`（如 `github.com/moonsage/mooncake.git`），当前 `WorkspaceModel` 无 remote URL 字段、面板缺该行。需要后端在 `workspaceStatus` 返回 `remote_url`。
+  - 内容: 原型在「远程」下方显示 `git-sync-url`（如 `github.com/Asterless/MoonSage.git`），当前 `WorkspaceModel` 无 remote URL 字段、面板缺该行。需要后端在 `workspaceStatus` 返回 `remote_url`。
 - [ ] **21. 右侧栏「上下文文件」语义**
   - 位置: `frontend/main.mbt` `session_info_pane`
   - 内容: 原型显示 agent 实际读取/修改/新增的上下文文件（read/modified/added），当前以工作区 git 变更列表代替。需要后端追踪会话上下文文件并下发。
 - [ ] **22. 顶栏 workspace owner/repo 前缀**
   - 位置: `frontend/main.mbt` 顶栏 `.workspace`（约 2688-2697）
-  - 内容: 原型显示 `moonsage / mooncake`（owner / repo）两段式；当前仅渲染 `workspace.name`（repo）。需要后端从 git remote 提供 owner，或 `WorkspaceModel` 增加 `owner` / `remote_url` 字段（与 #20 的 remote_url 相关）。
+  - 内容: 原型显示 `Asterless / MoonSage`（owner / repo）两段式；当前仅渲染 `workspace.name`（repo）。需要后端从 git remote 提供 owner，或 `WorkspaceModel` 增加 `owner` / `remote_url` 字段（与 #20 的 remote_url 相关）。
 - [ ] **23. 会话信息模型名动态化**
   - 位置: `frontend/main.mbt` `session_info_pane`（约 2357）
   - 内容: 模型名当前硬编码为 `"deepseek-v4-pro"`，需后端下发当前模型名（与服务端 `MOONSAGE_MODEL` 决定的值一致）。
